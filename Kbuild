@@ -722,7 +722,7 @@ mtk-mml-y := \
 ccflags-y += -I$(KS)/drivers/firmware/arm_scmi \
              -I$(KS)/drivers/rpmsg \
              -I$(DM)/drivers/misc/mediatek/mcupm/include \
-             -I$(DM)/drivers/misc/mediatek/mcupm/v3/include \
+             -I$(DM)/drivers/misc/mediatek/mcupm/v2/include \
              -I$(DM)/drivers/misc/mediatek/scp/rv \
              -I$(DM)/drivers/misc/mediatek/sspm/v3/include \
              -DMTK_SCMI=1
@@ -761,12 +761,10 @@ mtk_qos-y := \
 
 obj-m += mcupm.o
 mcupm-y := \
-    drivers/misc/mediatek/mcupm/v3/common/mcupm_helper.o \
-    drivers/misc/mediatek/mcupm/v3/common/mcupm_timesync.o \
-    drivers/misc/mediatek/mcupm/v3/common/mcupm_sysfs.o \
-    drivers/misc/mediatek/mcupm/v3/mcupm_driver.o \
-    drivers/misc/mediatek/mcupm/v3/mcupm_plt.o \
-    drivers/misc/mediatek/mcupm/v3/mcupm_ipi.o
+    drivers/misc/mediatek/mcupm/v2/mcupm_driver.o \
+    drivers/misc/mediatek/mcupm/v2/mcupm_plt.o \
+    drivers/misc/mediatek/mcupm/v2/mcupm_logger.o \
+    drivers/misc/mediatek/mcupm/v2/mcupm_timesync.o
 
 obj-m += scp.o
 scp-y := \
