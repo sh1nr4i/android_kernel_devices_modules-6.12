@@ -966,7 +966,7 @@ static int rt9471_probe(struct i2c_client *client)
 				     chip->desc.chg_name);
 	}
 
-	chip->psy_desc.name = "mtk-master-charger";
+	chip->psy_desc.name = "rt9471-charger";
 	chip->psy_desc.type = POWER_SUPPLY_TYPE_USB;
 	chip->psy_desc.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 				   BIT(POWER_SUPPLY_USB_TYPE_SDP) |

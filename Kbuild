@@ -818,6 +818,7 @@ fhctl-y := \
     drivers/clk/mediatek/clk-fhctl-pll.o \
     drivers/clk/mediatek/clk-fhctl.o \
     drivers/clk/mediatek/clk-fhctl-mcupm.o
+CFLAGS_drivers/clk/mediatek/clk-fhctl.o := -DCONFIG_COMMON_CLK_MTK_FREQ_HOPPING_MCUPM=1
 
 # 13. Batch 5: Audio MT6789 / MT6366
 ccflags-y += -I$(DM)/sound/soc/mediatek/mt6789 \
