@@ -28,6 +28,8 @@ ccflags-y += -idirafter $(KS)/drivers/pinctrl \
              -DCONFIG_MTK_CMDQ_MBOX_EXT=1 \
              -DCONFIG_DEVICE_MODULES_MTK_SMI=1 \
              -DCONFIG_DEVICE_MODULES_MTK_IOMMU=1 \
+             -DIOMMU_BRING_UP=0 \
+             -DCONFIG_MTK_TINYSYS_SSPM_SUPPORT=1 \
              -DCONFIG_MTK_DVFSRC=1 \
              -Wno-unused-function -Wno-unused-variable -Wno-implicit-fallthrough
 
