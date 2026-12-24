@@ -26,17 +26,24 @@
 
 static void handle_init_ack_msg(struct vdec_vcu_inst *vcu, struct vdec_vcu_ipi_init_ack *msg)
 {
+	__u32 vcu_addr;
+
 	if (vcu == NULL)
 		return;
 	mtk_vcodec_debug(vcu, "+ ap_inst_addr = 0x%lx",
 		(uintptr_t)msg->ap_inst_addr);
 
+	/* Stock 5.10 v3avpud writes a 32-bit VCU DM offset at +0x18 */
+	vcu_addr = (__u32)msg->vcu_inst_addr;
 	/* mapping VCU address to kernel virtual address */
 	/* the content in vsi is initialized to 0 in VCU */
-	vcu->vsi = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, msg->vcu_inst_addr);
-	vcu->inst_addr = msg->vcu_inst_addr;
+	vcu->vsi = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, vcu_addr);
+	vcu->inst_addr = vcu_addr;
 	mtk_v4l2_debug(0, "- vcu_inst_addr = 0x%llx", vcu->inst_addr);
 }
+
+#define VDEC_CAP_SUPPORTED_FORMATS_510	8
+#define VDEC_CAP_FRAME_SIZES_510	9
 
 static void handle_query_cap_ack_msg(struct vdec_vcu_inst *vcu,
 	struct vdec_vcu_ipi_query_cap_ack *msg)
@@ -48,30 +55,20 @@ static void handle_query_cap_ack_msg(struct vdec_vcu_inst *vcu,
 		return;
 	mtk_vcodec_debug(vcu, "+ ap_inst_addr = 0x%lx, vcu_data_addr = 0x%llx, id = %d",
 		(uintptr_t)msg->ap_inst_addr, msg->vcu_data_addr, msg->id);
-	/* mapping VCU address to kernel virtual address */
-	data = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, msg->vcu_data_addr);
+	/* mapping VCU address to kernel virtual address (32-bit DM offset in 5.10) */
+	data = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, (__u32)msg->vcu_data_addr);
 	if (data == NULL)
 		return;
 	switch (msg->id) {
-	case GET_PARAM_VDEC_CAP_SUPPORTED_FORMATS:
+	case VDEC_CAP_SUPPORTED_FORMATS_510:
 		size = sizeof(struct mtk_video_fmt);
 		memcpy((void *)mtk_vdec_formats, data,
 			 size * MTK_MAX_DEC_CODECS_SUPPORT);
 		break;
-	case GET_PARAM_VDEC_CAP_FRAME_SIZES:
+	case VDEC_CAP_FRAME_SIZES_510:
 		size = sizeof(struct mtk_codec_framesizes);
 		memcpy((void *)mtk_vdec_framesizes, data,
 			size * MTK_MAX_DEC_CODECS_SUPPORT);
-		break;
-	case GET_PARAM_VDEC_CAP_MAX_BUF_INFO:
-		size = sizeof(struct v4l2_vdec_max_buf_info);
-		memcpy((void *)&mtk_vdec_max_buf_info, data,
-			size);
-		break;
-	case GET_PARAM_VDEC_CAP_FRAMEINTERVALS:
-		size = sizeof(struct mtk_video_frame_frameintervals);
-		memcpy((void *)&mtk_vdec_frameintervals, data,
-			size);
 		break;
 	default:
 		break;
@@ -615,7 +612,7 @@ int vcu_dec_start(struct vdec_vcu_inst *vcu,
 	msg.ctx_id = vcu->ctx->id;
 	msg.vcu_inst_addr = vcu->inst_addr;
 
-	for (i = 0; i < len; i++)
+	for (i = 0; i < len && i < ARRAY_SIZE(msg.data); i++)
 		msg.data[i] = data[i];
 
 	mutex_lock(vcu->ctx_ipi_lock);
@@ -661,7 +658,24 @@ int vcu_dec_reset(struct vdec_vcu_inst *vcu, enum vdec_reset_type drain_type)
 int vcu_dec_query_cap(struct vdec_vcu_inst *vcu, unsigned int id, void *out)
 {
 	struct vdec_ap_ipi_query_cap msg;
+	unsigned int id_510;
 	int err = 0;
+
+	_Static_assert(sizeof(struct mtk_video_fmt) == 12, "mtk_video_fmt 5.10 ABI");
+	_Static_assert(sizeof(struct mtk_codec_framesizes) == 36, "mtk_codec_framesizes 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_ap_ipi_cmd) == 16, "vdec_ap_ipi_cmd 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_ap_ipi_init) == 24, "vdec_ap_ipi_init 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_ap_ipi_dec_start) == 28, "vdec_ap_ipi_dec_start 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_ap_ipi_set_param) == 64, "vdec_ap_ipi_set_param 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_ap_ipi_query_cap) == 32, "vdec_ap_ipi_query_cap 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_vcu_ipi_query_cap_ack) == 48, "vdec_vcu_ipi_query_cap_ack 5.10 ABI");
+
+	if (id == GET_PARAM_VDEC_CAP_SUPPORTED_FORMATS)
+		id_510 = VDEC_CAP_SUPPORTED_FORMATS_510;
+	else if (id == GET_PARAM_VDEC_CAP_FRAME_SIZES)
+		id_510 = VDEC_CAP_FRAME_SIZES_510;
+	else
+		return -EINVAL;
 
 	mtk_vcodec_debug(vcu, "+ id=%X", AP_IPIMSG_DEC_QUERY_CAP);
 	vcu->dev = VCU_FPTR(vcu_get_plat_device)(vcu->ctx->dev->plat_dev);
@@ -681,9 +695,9 @@ int vcu_dec_query_cap(struct vdec_vcu_inst *vcu, unsigned int id, void *out)
 
 	memset(&msg, 0, sizeof(msg));
 	msg.msg_id = AP_IPIMSG_DEC_QUERY_CAP;
-	msg.id = id;
 	msg.ctx_id = vcu->ctx->id;
-	msg.ap_inst_addr = (unsigned long)vcu->ctx->id;
+	msg.id = id_510;
+	msg.ap_data_addr = (unsigned long)vcu->ctx->id;
 
 	vcu_dec_set_pid(vcu);
 	err = vcodec_vcu_send_msg(vcu, &msg, sizeof(msg));

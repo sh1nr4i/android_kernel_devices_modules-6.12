@@ -19,11 +19,14 @@
 static void handle_enc_init_msg(struct venc_vcu_inst *vcu, void *data)
 {
 	struct venc_vcu_ipi_msg_init *msg = data;
+	__u32 vcu_addr;
 
 	if (vcu == NULL)
 		return;
-	vcu->inst_addr = msg->vcu_inst_addr;
-	vcu->vsi = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, msg->vcu_inst_addr);
+	/* Stock 5.10 v3avpud writes a 32-bit VCU DM offset at +0x10 */
+	vcu_addr = (__u32)msg->vcu_inst_addr;
+	vcu->inst_addr = vcu_addr;
+	vcu->vsi = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, vcu_addr);
 }
 
 static void handle_query_cap_ack_msg(struct venc_vcu_inst *vcu,
@@ -36,8 +39,8 @@ static void handle_query_cap_ack_msg(struct venc_vcu_inst *vcu,
 		return;
 	mtk_vcodec_debug(vcu, "+ ap_inst_addr = 0x%lx, vcu_data_addr = 0x%llx, id = %d",
 		(uintptr_t)msg->ap_inst_addr, msg->vcu_data_addr, msg->id);
-	/* mapping VCU address to kernel virtual address */
-	data = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, msg->vcu_data_addr);
+	/* mapping VCU address to kernel virtual address (32-bit DM offset in 5.10) */
+	data = VCU_FPTR(vcu_mapping_dm_addr)(vcu->dev, (__u32)msg->vcu_data_addr);
 	if (data == NULL)
 		return;
 	switch (msg->id) {
@@ -447,7 +450,6 @@ int vcu_enc_init(struct venc_vcu_inst *vcu)
 	memset(&out, 0, sizeof(out));
 	out.msg_id = AP_IPIMSG_ENC_INIT;
 	out.ap_inst_addr = (unsigned long)vcu->ctx->id;
-	out.ctx_id = vcu->ctx->id;
 
 	vcu_enc_set_pid(vcu);
 	status = vcu_enc_send_msg(vcu, &out, sizeof(out));
@@ -489,11 +491,16 @@ int vcu_enc_query_cap(struct venc_vcu_inst *vcu, unsigned int id, void *out)
 		return err;
 	}
 
+	_Static_assert(sizeof(struct venc_ap_ipi_msg_init) == 16, "venc_ap_ipi_msg_init 5.10 ABI");
+	_Static_assert(sizeof(struct venc_ap_ipi_query_cap) == 24, "venc_ap_ipi_query_cap 5.10 ABI");
+	_Static_assert(sizeof(struct venc_vcu_ipi_query_cap_ack) == 40, "venc_vcu_ipi_query_cap_ack 5.10 ABI");
+	_Static_assert(sizeof(struct venc_ap_ipi_msg_deinit) == 8, "venc_ap_ipi_msg_deinit 5.10 ABI");
+	_Static_assert(sizeof(struct venc_ap_ipi_msg_set_param) == 48, "venc_ap_ipi_msg_set_param 5.10 ABI");
+
 	memset(&msg, 0, sizeof(msg));
 	msg.msg_id = AP_IPIMSG_ENC_QUERY_CAP;
 	msg.id = id;
-	msg.ap_inst_addr = (unsigned long)vcu->ctx->id;
-	msg.ctx_id = vcu->ctx->id;
+	msg.ap_data_addr = (unsigned long)vcu->ctx->id;
 
 	vcu_enc_set_pid(vcu);
 	err = vcu_enc_send_msg(vcu, &msg, sizeof(msg));
@@ -518,7 +525,6 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 	memset(&out, 0, sizeof(out));
 	out.msg_id = AP_IPIMSG_ENC_SET_PARAM;
 	out.vcu_inst_addr = vcu->inst_addr;
-	out.ctx_id = vcu->ctx->id;
 	out.param_id = id;
 	switch (id) {
 	case VENC_SET_PARAM_ENC:
@@ -696,7 +702,6 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 	memset(&out, 0, sizeof(out));
 	out.msg_id = AP_IPIMSG_ENC_ENCODE;
 	out.vcu_inst_addr = vcu->inst_addr;
-	out.ctx_id = vcu->ctx->id;
 	out.bs_mode = bs_mode;
 	if (frm_buf) {
 		out.fb_num_planes = frm_buf->num_planes;
@@ -788,7 +793,6 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 		memset(&out_slb, 0, sizeof(out_slb));
 		out_slb.msg_id = AP_IPIMSG_ENC_SET_PARAM;
 		out_slb.vcu_inst_addr = vcu->inst_addr;
-		out_slb.ctx_id = vcu->ctx->id;
 		out_slb.param_id = VENC_SET_PARAM_RELEASE_SLB;
 		out_slb.data_item = 2;
 		out_slb.data[0] = 1; //release_slb 1
@@ -844,7 +848,6 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 			memset(&out_slb, 0, sizeof(out_slb));
 			out_slb.msg_id = AP_IPIMSG_ENC_SET_PARAM;
 			out_slb.vcu_inst_addr = vcu->inst_addr;
-			out_slb.ctx_id = vcu->ctx->id;
 			out_slb.param_id = VENC_SET_PARAM_RELEASE_SLB;
 			out_slb.data_item = 2;
 			out_slb.data[0] = 0; //release_slb 0
@@ -898,7 +901,6 @@ int vcu_enc_deinit(struct venc_vcu_inst *vcu)
 	memset(&out, 0, sizeof(out));
 	out.msg_id = AP_IPIMSG_ENC_DEINIT;
 	out.vcu_inst_addr = vcu->inst_addr;
-	out.ctx_id = vcu->ctx->id;
 
 	mutex_lock(vcu->ctx_ipi_lock);
 	ret = vcu_enc_send_msg(vcu, &out, sizeof(out));

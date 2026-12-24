@@ -28,9 +28,9 @@ enum venc_ipi_msg_id {
 	AP_IPIMSG_ENC_SET_PARAM,
 	AP_IPIMSG_ENC_ENCODE,
 	AP_IPIMSG_ENC_DEINIT,
+	AP_IPIMSG_ENC_QUERY_CAP,
 	/** ipi with no driver inst **/
-	AP_IPIMSG_ENC_QUERY_CAP = AP_IPIMSG_VENC_SEND_BASE + IPIMSG_NO_INST_OFFSET,
-	AP_IPIMSG_ENC_BACKUP,
+	AP_IPIMSG_ENC_BACKUP = AP_IPIMSG_VENC_SEND_BASE + IPIMSG_NO_INST_OFFSET,
 	AP_IPIMSG_ENC_PWR_CTRL,
 	AP_IPIMSG_ENC_RESUME,
 	AP_IPIMSG_ENC_SET_CONFIG,
@@ -39,10 +39,10 @@ enum venc_ipi_msg_id {
 	VCU_IPIMSG_ENC_SET_PARAM_DONE,
 	VCU_IPIMSG_ENC_ENCODE_DONE,
 	VCU_IPIMSG_ENC_DEINIT_DONE,
+	VCU_IPIMSG_ENC_QUERY_CAP_DONE,
 	VCU_IPIMSG_ENC_TRACE,
 	/** ack for ipi with no driver inst **/
-	VCU_IPIMSG_ENC_QUERY_CAP_DONE = VCU_IPIMSG_VENC_ACK_BASE + IPIMSG_NO_INST_OFFSET,
-	VCU_IPIMSG_ENC_BACKUP_DONE,
+	VCU_IPIMSG_ENC_BACKUP_DONE = VCU_IPIMSG_VENC_ACK_BASE + IPIMSG_NO_INST_OFFSET,
 	VCU_IPIMSG_ENC_PWR_CTRL_DONE,
 	VCU_IPIMSG_ENC_RESUME_DONE,
 	VCU_IPIMSG_ENC_SET_CONFIG_DONE,
@@ -158,26 +158,21 @@ enum venc_set_param_type {
 
 #define VENC_MSG_AP_SEND_PREFIX	\
 	__u32 msg_id;	\
-	__u32 ctx_id;	\
-	__u64 vcu_inst_addr
+	__u32 vcu_inst_addr
 
 #ifndef CONFIG_64BIT
 #define VENC_MSG_PREFIX	\
 	__u32 msg_id;	\
-	__u32 ctx_id;	\
+	__s32 status;	\
 	union {	\
 		__u64 ap_inst_addr_64;		\
 		__u32 ap_inst_addr;	\
-	};	\
-	__s32 status;	\
-	__u32 reserved
+	}
 #else
 #define VENC_MSG_PREFIX	\
 	__u32 msg_id;	\
-	__u32 ctx_id;	\
-	__u64 ap_inst_addr;	\
 	__s32 status;	\
-	__u32 reserved
+	__u64 ap_inst_addr
 #endif
 
 /**
@@ -200,16 +195,10 @@ struct venc_ap_ipi_msg_init {
  * @vdec_inst     : AP query data address
  */
 struct venc_ap_ipi_query_cap {
-	VENC_MSG_PREFIX;
-#ifndef CONFIG_64BIT
-	union {
-		__u64 ap_data_addr_64;
-		__u32 ap_data_addr;
-	};
-#else
-	__u64 ap_data_addr;
-#endif
+	__u32 msg_id;
 	__u32 id;
+	__u64 ap_data_addr;
+	__u64 ap_inst_addr;
 };
 
 /**
@@ -221,16 +210,10 @@ struct venc_ap_ipi_query_cap {
  */
 struct venc_vcu_ipi_query_cap_ack {
 	VENC_MSG_PREFIX;
-#ifndef CONFIG_64BIT
-	union {
-		__u64 ap_data_addr_64;
-		__u32 ap_data_addr;
-	};
-#else
-	__u64 ap_data_addr;
-#endif
-	__u64 vcu_data_addr;
 	__u32 id;
+	__u32 reserved;
+	__u64 ap_data_addr;
+	__u64 vcu_data_addr;
 };
 
 /**
@@ -247,7 +230,6 @@ struct venc_ap_ipi_msg_set_param {
 	__u32 param_id;
 	__u32 data_item;
 	__u32 data[8];
-	__u32 reserved;
 };
 
 /**
@@ -283,7 +265,6 @@ struct venc_ap_ipi_msg_enc {
  */
 struct venc_ap_ipi_msg_deinit {
 	VENC_MSG_AP_SEND_PREFIX;
-	__u32 reserved;
 };
 
 /**

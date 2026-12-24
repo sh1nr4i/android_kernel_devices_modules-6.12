@@ -58,25 +58,27 @@ enum vdec_ipi_msg_status {
 enum vdec_ipi_msg_id {
 	AP_IPIMSG_DEC_INIT = AP_IPIMSG_VDEC_SEND_BASE,
 	AP_IPIMSG_DEC_START,
+	AP_IPIMSG_DEC_END,
 	AP_IPIMSG_DEC_DEINIT,
 	AP_IPIMSG_DEC_RESET,
 	AP_IPIMSG_DEC_SET_PARAM,
+	AP_IPIMSG_DEC_QUERY_CAP,
 	AP_IPIMSG_DEC_FRAME_BUFFER,
 	/** ipi with no driver inst **/
-	AP_IPIMSG_DEC_QUERY_CAP = AP_IPIMSG_VDEC_SEND_BASE + IPIMSG_NO_INST_OFFSET,
-	AP_IPIMSG_DEC_BACKUP,
+	AP_IPIMSG_DEC_BACKUP = AP_IPIMSG_VDEC_SEND_BASE + IPIMSG_NO_INST_OFFSET,
 	AP_IPIMSG_DEC_RESUME,
 	AP_IPIMSG_DEC_PWR_CTRL,
 
 	VCU_IPIMSG_DEC_INIT_DONE = VCU_IPIMSG_VDEC_ACK_BASE,
 	VCU_IPIMSG_DEC_START_DONE,
+	VCU_IPIMSG_DEC_END_DONE,
 	VCU_IPIMSG_DEC_DEINIT_DONE,
 	VCU_IPIMSG_DEC_RESET_DONE,
 	VCU_IPIMSG_DEC_SET_PARAM_DONE,
+	VCU_IPIMSG_DEC_QUERY_CAP_DONE,
 	VCU_IPIMSG_DEC_DONE,
 	/** ack for ipi with no driver inst **/
-	VCU_IPIMSG_DEC_QUERY_CAP_DONE = VCU_IPIMSG_VDEC_ACK_BASE + IPIMSG_NO_INST_OFFSET,
-	VCU_IPIMSG_DEC_BACKUP_DONE,
+	VCU_IPIMSG_DEC_BACKUP_DONE = VCU_IPIMSG_VDEC_ACK_BASE + IPIMSG_NO_INST_OFFSET,
 	VCU_IPIMSG_DEC_RESUME_DONE,
 	VCU_IPIMSG_DEC_PWR_CTRL_DONE,
 
@@ -231,25 +233,25 @@ enum vdec_get_kernel_param_type {
 #define VDEC_MSG_AP_SEND_PREFIX	\
 	__u32 msg_id;	\
 	__u32 ctx_id;	\
-	__u64 vcu_inst_addr
+	__u32 vcu_inst_addr
 
 #ifndef CONFIG_64BIT
 #define VDEC_MSG_PREFIX	\
 	__u32 msg_id;	\
 	__u32 ctx_id;	\
+	__s32 status;	\
+	__u32 reserved;	\
 	union {	\
 		__u64 ap_inst_addr_64;		\
 		__u32 ap_inst_addr;	\
-	}; \
-	__s32 status;	\
-	__u32 reserved;
+	}
 #else
 #define VDEC_MSG_PREFIX	\
 	__u32 msg_id;	\
 	__u32 ctx_id;	\
-	__u64 ap_inst_addr;	\
 	__s32 status;	\
-	__u32 reserved
+	__u32 reserved;	\
+	__u64 ap_inst_addr
 #endif
 
 /**
@@ -260,7 +262,6 @@ enum vdec_get_kernel_param_type {
 struct vdec_ap_ipi_cmd {
 	VDEC_MSG_AP_SEND_PREFIX;
 	__u32 drain_type;
-	__u32 reserved;
 };
 
 /**
@@ -353,7 +354,7 @@ struct vdec_vcu_ipi_init_ack {
  */
 struct vdec_ap_ipi_dec_start {
 	VDEC_MSG_AP_SEND_PREFIX;
-	__u32 data[6];
+	__u32 data[4];
 };
 
 /**
@@ -366,8 +367,8 @@ struct vdec_ap_ipi_dec_start {
 struct vdec_ap_ipi_set_param {
 	VDEC_MSG_AP_SEND_PREFIX;
 	__u32 id;
-	__u32 reserved;
 	__u32 data[10];
+	__u32 reserved[2];
 };
 
 /**
@@ -377,16 +378,12 @@ struct vdec_ap_ipi_set_param {
  * @vdec_inst     : AP query data address
  */
 struct vdec_ap_ipi_query_cap {
-	VDEC_MSG_PREFIX;
-#ifndef CONFIG_64BIT
-	union {
-		__u64 ap_data_addr_64;
-		__u32 ap_data_addr;
-	};
-#else
-	__u64 ap_data_addr;
-#endif
+	__u32 msg_id;
+	__u32 ctx_id;
 	__u32 id;
+	__u32 reserved;
+	__u64 ap_data_addr;
+	__u64 ap_inst_addr;
 };
 
 /**
@@ -398,16 +395,10 @@ struct vdec_ap_ipi_query_cap {
  */
 struct vdec_vcu_ipi_query_cap_ack {
 	VDEC_MSG_PREFIX;
-#ifndef CONFIG_64BIT
-	union {
-		__u64 ap_data_addr_64;
-		__u32 ap_data_addr;
-	};
-#else
-	__u64 ap_data_addr;
-#endif
-	__u64 vcu_data_addr;
 	__u32 id;
+	__u32 reserved2;
+	__u64 ap_data_addr;
+	__u64 vcu_data_addr;
 };
 
 /*
