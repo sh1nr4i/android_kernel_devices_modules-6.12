@@ -19,6 +19,7 @@ ccflags-y += -idirafter $(KS)/drivers/pinctrl \
              -I$(KS)/drivers/regulator \
              -DCONFIG_DEVICE_MODULES_EINT_MTK=1 \
              -DCONFIG_DEVICE_MODULES_PHY_MTK_TPHY=1 \
+             -DCONFIG_NOP_USB_XCEIV_MODULE=1 \
              -DCONFIG_MTK_MUSB_QMU_SUPPORT=1 \
              -DCONFIG_MTK_MUSB_DUAL_ROLE=1 \
              -DCONFIG_USB_MTK_HDRC=1 \
@@ -116,7 +117,13 @@ musb_hdrc-y := drivers/misc/mediatek/usb/usb20/musb_core.o \
 obj-m += musb_main.o
 musb_main-y := drivers/misc/mediatek/usb/usb20/musb_main/musb.o
 
-# 5. MT6789 USB/UFS PHY, PMIC Wrap, Watchdog, I2C, SPI
+# 5. MT6789 USB/UFS PHY, PMIC Wrap, Watchdog, I2C, SPI, Reset
+obj-m += reset-ti-syscon.o
+reset-ti-syscon-y := drivers/reset/reset-ti-syscon.o
+
+obj-m += phy-generic.o
+phy-generic-y := drivers/usb/phy/phy-generic.o
+
 obj-m += phy-mtk-tphy.o
 phy-mtk-tphy-y := drivers/phy/mediatek/phy-mtk-tphy.o
 
