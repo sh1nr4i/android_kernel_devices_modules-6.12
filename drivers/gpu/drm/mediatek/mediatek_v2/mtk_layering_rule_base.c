@@ -5796,3 +5796,161 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 	return 0;
 }
 #endif
+
+/* Android 12/14 (5.10 kernel) HWC ABI for DRM_IOCTL_MTK_LAYERING_RULE */
+struct drm_mtk_layer_config_510 {
+	__u32 ovl_id;
+	__u32 src_fmt;
+	int dataspace;
+	__u32 dst_offset_x, dst_offset_y;
+	__u32 dst_width, dst_height;
+	int ext_sel_layer;
+	__u32 src_offset_x, src_offset_y;
+	__u32 src_width, src_height;
+	__u32 layer_caps;
+	__u32 clip;
+	__u8 compress;
+	__u8 secure;
+	__u8 pad[2];
+};
+
+struct drm_mtk_layering_info_510 {
+	struct drm_mtk_layer_config_510 __user *input_config[LYE_CRTC];
+	int disp_mode[LYE_CRTC];
+	int disp_mode_idx[LYE_CRTC];
+	int layer_num[LYE_CRTC];
+	int gles_head[LYE_CRTC];
+	int gles_tail[LYE_CRTC];
+	int hrt_num;
+	__u32 disp_idx;
+	__u32 disp_list;
+	int res_idx;
+	__u32 hrt_weight;
+	__u32 hrt_idx;
+	void __user *mml_cfg[LYE_CRTC];
+};
+
+_Static_assert(sizeof(struct drm_mtk_layer_config_510) == 60,
+	       "drm_mtk_layer_config_510 must be 60 bytes");
+_Static_assert(sizeof(struct drm_mtk_layering_info_510) == 168,
+	       "drm_mtk_layering_info_510 must be 168 bytes");
+
+int mtk_layering_rule_ioctl_510(struct file *file, unsigned int cmd,
+				unsigned long arg)
+{
+	struct drm_file *file_priv = file->private_data;
+	struct drm_device *dev = file_priv->minor->dev;
+	struct drm_mtk_layering_info_510 __user *argp = (void __user *)arg;
+	struct drm_mtk_layering_info_510 u510;
+	struct drm_mtk_layering_info k612;
+	struct drm_mtk_layer_config_510 *src[LYE_CRTC] = { NULL };
+	struct drm_mtk_layer_config *dst[LYE_CRTC] = { NULL };
+	int i, j, ret = 0;
+
+	if (copy_from_user(&u510, argp, sizeof(u510)))
+		return -EFAULT;
+
+	memset(&k612, 0, sizeof(k612));
+	for (i = 0; i < LYE_CRTC; i++) {
+		int n = u510.layer_num[i];
+
+		k612.disp_mode[i] = u510.disp_mode[i];
+		k612.disp_mode_idx[i] = u510.disp_mode_idx[i];
+		k612.layer_num[i] = n;
+		k612.gles_head[i] = u510.gles_head[i];
+		k612.gles_tail[i] = u510.gles_tail[i];
+
+		if (n < 0 || n > 64) {
+			ret = -EINVAL;
+			goto out;
+		}
+		if (n == 0 || !u510.input_config[i])
+			continue;
+
+		src[i] = kvmalloc_array(n, sizeof(*src[i]), GFP_KERNEL);
+		dst[i] = kvzalloc(n * sizeof(*dst[i]), GFP_KERNEL);
+		if (!src[i] || !dst[i]) {
+			ret = -ENOMEM;
+			goto out;
+		}
+		if (copy_from_user(src[i], u510.input_config[i],
+				   n * sizeof(*src[i]))) {
+			ret = -EFAULT;
+			goto out;
+		}
+		for (j = 0; j < n; j++) {
+			memcpy(&dst[i][j], &src[i][j],
+			       offsetof(struct drm_mtk_layer_config_510,
+					compress));
+			dst[i][j].buffer_alloc_id = 0;
+			dst[i][j].compress = src[i][j].compress;
+			dst[i][j].secure = src[i][j].secure;
+		}
+		k612.input_config[i] = dst[i];
+	}
+	k612.hrt_num = u510.hrt_num;
+	k612.disp_idx = u510.disp_idx;
+	k612.disp_list = u510.disp_list;
+	k612.res_idx = u510.res_idx;
+	k612.hrt_weight = u510.hrt_weight;
+	k612.hrt_idx = u510.hrt_idx;
+
+	mutex_lock(&layering_rule_lock);
+	ret = layering_rule_start(&k612, 1, dev);
+	if (ret < 0)
+		DDPPR_ERR("layering_rule_start(5.10) error:%d\n", ret);
+	for (i = 0; i < HRT_DISP_TYPE_NUM; i++) {
+		if (layering_info.input_config[i]) {
+			vfree(layering_info.input_config[i]);
+			layering_info.input_config[i] = NULL;
+		}
+		if (layering_info.mml_cfg[i]) {
+			vfree(layering_info.mml_cfg[i]);
+			layering_info.mml_cfg[i] = NULL;
+		}
+	}
+	mutex_unlock(&layering_rule_lock);
+
+	for (i = 0; i < LYE_CRTC; i++) {
+		int n = k612.layer_num[i];
+
+		u510.disp_mode[i] = k612.disp_mode[i];
+		u510.disp_mode_idx[i] = k612.disp_mode_idx[i];
+		u510.layer_num[i] = n;
+		u510.gles_head[i] = k612.gles_head[i];
+		u510.gles_tail[i] = k612.gles_tail[i];
+		if (src[i] && dst[i] && n > 0) {
+			for (j = 0; j < n; j++) {
+				memcpy(&src[i][j], &dst[i][j],
+				       offsetof(struct drm_mtk_layer_config_510,
+						compress));
+				src[i][j].compress = dst[i][j].compress;
+				src[i][j].secure = dst[i][j].secure;
+				src[i][j].pad[0] = 0;
+				src[i][j].pad[1] = 0;
+			}
+			if (copy_to_user(u510.input_config[i], src[i],
+					 n * sizeof(*src[i]))) {
+				ret = -EFAULT;
+				goto out;
+			}
+		}
+	}
+	u510.hrt_num = k612.hrt_num;
+	u510.disp_idx = k612.disp_idx;
+	u510.disp_list = k612.disp_list;
+	u510.res_idx = k612.res_idx;
+	u510.hrt_weight = k612.hrt_weight;
+	u510.hrt_idx = k612.hrt_idx;
+	if (copy_to_user(argp, &u510, sizeof(u510))) {
+		ret = -EFAULT;
+		goto out;
+	}
+	ret = 0;
+out:
+	for (i = 0; i < LYE_CRTC; i++) {
+		kvfree(src[i]);
+		kvfree(dst[i]);
+	}
+	return ret;
+}

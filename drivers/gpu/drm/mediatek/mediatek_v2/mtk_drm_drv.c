@@ -11551,11 +11551,23 @@ EXPORT_SYMBOL(mtk_drm_compat_ioctl);
 #define mtk_drm_compat_ioctl NULL
 #endif
 
+extern int mtk_layering_rule_ioctl_510(struct file *file, unsigned int cmd,
+				       unsigned long arg);
+
+static long mtk_drm_unlocked_ioctl(struct file *filp, unsigned int cmd,
+				   unsigned long arg)
+{
+	/* Match Android 12/14 (5.10) DRM_IOCTL_MTK_LAYERING_RULE (168 B) */
+	if (cmd == 0xc0a86445U)
+		return mtk_layering_rule_ioctl_510(filp, cmd, arg);
+	return drm_ioctl(filp, cmd, arg);
+}
+
 static const struct file_operations mtk_drm_fops = {
 	.owner = THIS_MODULE,
 	.open = drm_open,
 	.release = drm_release,
-	.unlocked_ioctl = drm_ioctl,
+	.unlocked_ioctl = mtk_drm_unlocked_ioctl,
 	.mmap = mtk_drm_gem_mmap,
 	.poll = drm_poll,
 	.read = drm_read,
