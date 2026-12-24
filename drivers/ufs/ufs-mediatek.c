@@ -1836,6 +1836,11 @@ static int ufs_mtk_init(struct ufs_hba *hba)
 
 	ufs_mtk_get_hw_ip_version(hba);
 
+	if (host->legacy_ip_ver) {
+		host->caps |= UFS_MTK_CAP_DISABLE_MCQ;
+		hba->quirks |= UFSHCD_QUIRK_BROKEN_LSDBS_CAP;
+	}
+
 #if IS_ENABLED(CONFIG_MTK_UFS_DEBUG_BUILD)
 	ufs_mtk_check_bus_init(host->ip_ver);
 #endif
@@ -3359,6 +3364,31 @@ void _ufs_mtk_dbg_dump(struct ufs_hba *hba, u32 latest_cnt)
 }
 #endif
 
+static void ufs_mtk_exit(struct ufs_hba *hba)
+{
+	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+
+	if (!host)
+		return;
+	if (host->pm_qos_init) {
+		cpu_latency_qos_remove_request(&host->pm_qos_req);
+		host->pm_qos_init = false;
+	}
+	if (host->delay_eh_workq) {
+		cancel_delayed_work_sync(&host->delay_eh_work);
+		destroy_workqueue(host->delay_eh_workq);
+		host->delay_eh_workq = NULL;
+	}
+	if (host->ufs_wake_lock) {
+		wakeup_source_unregister(host->ufs_wake_lock);
+		host->ufs_wake_lock = NULL;
+	}
+	if (host->cpuhp_state > 0) {
+		cpuhp_remove_multi_state(host->cpuhp_state);
+		host->cpuhp_state = 0;
+	}
+}
+
 /*
  * struct ufs_hba_mtk_vops - UFS MTK specific variant operations
  *
@@ -3369,6 +3399,7 @@ static const struct ufs_hba_variant_ops ufs_hba_mtk_vops = {
 	.name                = "mediatek.ufshci",
 	.max_num_rtt         = MTK_MAX_NUM_RTT,
 	.init                = ufs_mtk_init,
+	.exit                = ufs_mtk_exit,
 	.get_ufs_hci_version = ufs_mtk_get_ufs_hci_version,
 	.setup_clocks        = ufs_mtk_setup_clocks,
 	.hce_enable_notify   = ufs_mtk_hce_enable_notify,
