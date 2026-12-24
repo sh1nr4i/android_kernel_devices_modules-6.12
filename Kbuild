@@ -1230,6 +1230,19 @@ obj-m += sc8950.o
 sc8950-y := drivers/power/supply/sc8950.o
 CFLAGS_drivers/power/supply/sc8950.o := -I$(DM)/drivers/power/supply
 
+obj-m += rt9471.o
+rt9471-y := drivers/power/supply/rt9471_mtk.o
+CFLAGS_drivers/power/supply/rt9471_mtk.o := -I$(DM)/drivers/power/supply
+
+obj-m += nfc_i2c.o
+nfc_i2c-y := drivers/misc/mediatek/nfc/pn544/nfc_i2c.o
+
+obj-m += snd-soc-fs1599.o
+snd-soc-fs1599-y := sound/soc/codecs/fs15xx/snd-soc-fs1599.o
+
+obj-m += aw862xx_haptic.o
+aw862xx_haptic-y := drivers/misc/aw862xx_haptic/aw862xx_haptic.o
+
 PANEL_X6837_CFLAGS := -I$(DM)/drivers/gpu/drm/panel \
                       -I$(DM)/drivers/gpu/drm/mediatek/mediatek_v2 \
                       -I$(KS)/drivers/gpu/drm/mediatek
