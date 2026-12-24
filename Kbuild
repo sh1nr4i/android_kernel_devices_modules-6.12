@@ -1234,6 +1234,22 @@ obj-m += rt9471.o
 rt9471-y := drivers/power/supply/rt9471_mtk.o
 CFLAGS_drivers/power/supply/rt9471_mtk.o := -I$(DM)/drivers/power/supply
 
+obj-m += wireless_mt5728.o
+wireless_mt5728-y := drivers/power/supply/wireless_mt5728.o
+CFLAGS_drivers/power/supply/wireless_mt5728.o := -I$(DM)/drivers/power/supply
+
+obj-m += wireless_ta.o
+wireless_ta-y := drivers/power/supply/wireless_ta.o
+CFLAGS_drivers/power/supply/wireless_ta.o := -I$(DM)/drivers/power/supply
+
+obj-m += tran_chg.o
+tran_chg-y := drivers/power/supply/tran_chg.o
+CFLAGS_drivers/power/supply/tran_chg.o := -I$(DM)/drivers/power/supply
+
+obj-m += tran_otg.o
+tran_otg-y := drivers/power/supply/tran_otg.o
+CFLAGS_drivers/power/supply/tran_otg.o := -I$(DM)/drivers/power/supply
+
 obj-m += nfc_i2c.o
 nfc_i2c-y := drivers/misc/mediatek/nfc/pn544/nfc_i2c.o
 
