@@ -1261,6 +1261,7 @@ CFLAGS_drivers/gpu/drm/panel/panel-nt37703-fhdp-dsi-vdo-tm-panda-x678b.o := $(PA
 obj-m += drivers/input/touchscreen/tran_touch/
 obj-m += drivers/input/touchscreen/ilitek_common/
 obj-m += drivers/input/touchscreen/focaltech_noflash_common/
+obj-m += drivers/input/touchscreen/ft3681_common/
 
 # 20. MTK LPM / SPM Deep Sleep (MT6789)
 LPM_DIR := drivers/misc/mediatek/lpm
