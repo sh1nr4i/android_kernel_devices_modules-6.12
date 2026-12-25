@@ -11,6 +11,7 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/sched/clock.h>
+#include <linux/workqueue.h>
 
 #include "inc/tcpci.h"
 #include "inc/rt1711h.h"
@@ -38,6 +39,12 @@ struct rt1711_chip {
 	bool vconn_en;
 	bool lpm_en;
 	bool is_deinit;
+
+	struct delayed_work vbus80_reenable_work;
+	unsigned long vbus80_win_jiffies;
+	unsigned int vbus80_cnt;
+	bool vbus80_throttled;
+	bool last_alert_only_vbus80;
 };
 
 #if IS_ENABLED(CONFIG_RT_REGMAP)
@@ -470,6 +477,25 @@ static inline int rt1711_init_rt_mask(struct tcpc_device *tcpc)
 	return rt1711_i2c_write8(tcpc, RT1711H_REG_RT_MASK, rt_mask);
 }
 
+static void rt1711_vbus80_reenable_work_fn(struct work_struct *work)
+{
+	struct rt1711_chip *chip = container_of(to_delayed_work(work),
+						struct rt1711_chip,
+						vbus80_reenable_work);
+
+	if (chip->is_deinit)
+		return;
+
+	tcpci_lock_typec(chip->tcpc);
+	if (chip->vbus80_throttled && !chip->lpm_en) {
+		chip->vbus80_throttled = false;
+		chip->vbus80_cnt = 0;
+		rt1711_i2c_set_bits(chip->tcpc, RT1711H_REG_RT_MASK,
+				    RT1711H_REG_M_VBUS_80);
+	}
+	tcpci_unlock_typec(chip->tcpc);
+}
+
 static irqreturn_t rt1711_intr_handler(int irq, void *data)
 {
 	struct rt1711_chip *chip = data;
@@ -477,8 +503,39 @@ static irqreturn_t rt1711_intr_handler(int irq, void *data)
 
 	pm_stay_awake(chip->dev);
 	do {
+		chip->last_alert_only_vbus80 = false;
 		tcpci_lock_typec(chip->tcpc);
 		ret = tcpci_alert(chip->tcpc, false);
+		if (chip->last_alert_only_vbus80 && !chip->tcpc->vbus_present &&
+		    !chip->vbus80_throttled) {
+			unsigned long now = jiffies;
+
+			if (!chip->vbus80_win_jiffies ||
+			    time_after(now, chip->vbus80_win_jiffies + HZ)) {
+				chip->vbus80_win_jiffies = now;
+				chip->vbus80_cnt = 1;
+			} else if (++chip->vbus80_cnt >= 10) {
+				chip->vbus80_throttled = true;
+				rt1711_i2c_clr_bits(chip->tcpc,
+						    RT1711H_REG_RT_MASK,
+						    RT1711H_REG_M_VBUS_80);
+				mod_delayed_work(system_wq,
+						 &chip->vbus80_reenable_work,
+						 msecs_to_jiffies(2000));
+				dev_info_ratelimited(chip->dev,
+					"throttled VBUS_80 chatter storm for 2s\n");
+			}
+		} else if (!chip->last_alert_only_vbus80 &&
+			   chip->vbus80_throttled &&
+			   (chip->tcpc->vbus_present || ret == 0)) {
+			chip->vbus80_throttled = false;
+			chip->vbus80_cnt = 0;
+			cancel_delayed_work(&chip->vbus80_reenable_work);
+			if (!chip->lpm_en)
+				rt1711_i2c_set_bits(chip->tcpc,
+						    RT1711H_REG_RT_MASK,
+						    RT1711H_REG_M_VBUS_80);
+		}
 		tcpci_unlock_typec(chip->tcpc);
 	} while (ret != -ENODATA);
 	pm_relax(chip->dev);
@@ -764,6 +821,9 @@ static int rt1711_get_alert_status_and_mask(struct tcpc_device *tcpc,
 		return ret;
 	*alert |= buf[0] << 16;
 	*mask |= buf[1] << 16;
+
+	chip->last_alert_only_vbus80 =
+		(*alert == TCPC_REG_ALERT_EXT_VBUS_80);
 
 	return 0;
 }
@@ -1315,6 +1375,8 @@ static int rt1711_probe(struct i2c_client *client)
 	pr_info("rt1711h_chipID = 0x%0x\n", chip_id);
 	chip->vconn_en = false;
 	chip->lpm_en = false;
+	INIT_DELAYED_WORK(&chip->vbus80_reenable_work,
+			  rt1711_vbus80_reenable_work_fn);
 
 	ret = rt1711_regmap_init(chip);
 	if (ret < 0) {
@@ -1350,6 +1412,8 @@ static void rt1711_remove(struct i2c_client *client)
 	struct rt1711_chip *chip = i2c_get_clientdata(client);
 
 	disable_irq(chip->irq);
+	chip->is_deinit = true;
+	cancel_delayed_work_sync(&chip->vbus80_reenable_work);
 	tcpc_device_unregister(chip->dev, chip->tcpc);
 	rt1711_regmap_deinit(chip);
 }
@@ -1359,6 +1423,8 @@ static void rt1711_shutdown(struct i2c_client *client)
 	struct rt1711_chip *chip = i2c_get_clientdata(client);
 
 	disable_irq(chip->irq);
+	chip->is_deinit = true;
+	cancel_delayed_work_sync(&chip->vbus80_reenable_work);
 	tcpm_shutdown(chip->tcpc);
 }
 

@@ -178,13 +178,24 @@ static void mtk_usb_extcon_psy_detector(struct work_struct *work)
 {
 	struct mtk_extcon_info *extcon = container_of(to_delayed_work(work),
 		struct mtk_extcon_info, wq_psy);
+	union power_supply_propval pval;
 
 	/* Workaround for PR_SWAP, IF tcpc_dev, then do not switch role. */
 	/* Since we will set USB to none when type-c plug out */
 	#if IS_ENABLED(CONFIG_TCPC_CLASS)
 	if (extcon->tcpc_dev) {
-		if (usb_is_online(extcon) && extcon->c_role == USB_ROLE_NONE)
+		if (usb_is_online(extcon) && extcon->c_role == USB_ROLE_NONE) {
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+		} else if (extcon->c_role == USB_ROLE_DEVICE &&
+			   !tcpm_inquire_pd_connected(extcon->tcpc_dev) &&
+			   power_supply_get_property(extcon->usb_psy,
+						     POWER_SUPPLY_PROP_ONLINE,
+						     &pval) == 0 &&
+			   !pval.intval) {
+			dev_info(extcon->dev,
+				 "VBUS dropped while sink attached, resetting USB_ROLE_NONE\n");
+			mtk_usb_extcon_set_role(extcon, USB_ROLE_NONE);
+		}
 	} else {
 	#endif
 		if (usb_is_online(extcon))
@@ -203,7 +214,22 @@ static int mtk_usb_extcon_psy_notifier(struct notifier_block *nb,
 	struct mtk_extcon_info *extcon = container_of(nb,
 					struct mtk_extcon_info, psy_nb);
 
-	if (event != PSY_EVENT_PROP_CHANGED || psy != extcon->usb_psy)
+	if (event != PSY_EVENT_PROP_CHANGED)
+		return NOTIFY_DONE;
+
+	if (!extcon->usb_psy) {
+		if (psy && psy->desc && psy->desc->name &&
+		    (!strcmp(psy->desc->name, "charger") ||
+		     !strcmp(psy->desc->name, "primary_chg"))) {
+			extcon->usb_psy = power_supply_get_by_name(psy->desc->name);
+			if (!IS_ERR_OR_NULL(extcon->usb_psy))
+				dev_info(extcon->dev, "late-bound usb_psy=%s\n",
+					 psy->desc->name);
+			else
+				extcon->usb_psy = NULL;
+		}
+	}
+	if (!extcon->usb_psy || psy != extcon->usb_psy)
 		return NOTIFY_DONE;
 
 	queue_delayed_work(extcon->extcon_wq, &extcon->wq_psy, 0);
@@ -222,15 +248,13 @@ static int mtk_usb_extcon_psy_init(struct mtk_extcon_info *extcon)
 	}
 
 	extcon->usb_psy = devm_power_supply_get_by_phandle(dev, "charger");
-	if (IS_ERR_OR_NULL(extcon->usb_psy)) {
-		/* try to get by name */
+	if (IS_ERR_OR_NULL(extcon->usb_psy))
+		extcon->usb_psy = power_supply_get_by_name("charger");
+	if (IS_ERR_OR_NULL(extcon->usb_psy))
 		extcon->usb_psy = power_supply_get_by_name("primary_chg");
-		if (IS_ERR_OR_NULL(extcon->usb_psy)) {
-			dev_err(dev, "fail to get usb_psy\n");
-			extcon->usb_psy = NULL;
-			ret = -EINVAL;
-			goto fail;
-		}
+	if (IS_ERR_OR_NULL(extcon->usb_psy)) {
+		dev_info(dev, "usb_psy not ready yet, will late-bind on notify\n");
+		extcon->usb_psy = NULL;
 	}
 
 	INIT_DELAYED_WORK(&extcon->wq_psy, mtk_usb_extcon_psy_detector);
@@ -489,12 +513,12 @@ static int mtk_extcon_tcpc_notifier(struct notifier_block *nb,
 				mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
 			} else {
 				/*
-				 * Give BC1.2 charger detection (~500-600ms) plenty of time
+				 * Give BC1.2 charger detection (~500-1000ms) time
 				 * to finish and release the D+/D- switch before fallback.
 				 */
 				mod_delayed_work(extcon->extcon_wq,
 						 &extcon->wq_replug,
-						 msecs_to_jiffies(1500));
+						 msecs_to_jiffies(1200));
 			}
 		} else if ((noti->typec_state.old_state == TYPEC_ATTACHED_SRC ||
 			noti->typec_state.old_state == TYPEC_ATTACHED_SNK ||
@@ -541,8 +565,8 @@ static int mtk_usb_extcon_tcpc_init(struct mtk_extcon_info *extcon)
 
 	tcpc_dev = tcpc_dev_get_by_name(tcpc_name);
 	if (!tcpc_dev) {
-		dev_err(extcon->dev, "get tcpc device fail\n");
-		return -ENODEV;
+		dev_info(extcon->dev, "get tcpc device %s fail, deferring\n", tcpc_name);
+		return -EPROBE_DEFER;
 	}
 
 	extcon->tcpc_nb.notifier_call = mtk_extcon_tcpc_notifier;
@@ -555,6 +579,30 @@ static int mtk_usb_extcon_tcpc_init(struct mtk_extcon_info *extcon)
 	}
 
 	extcon->tcpc_dev = tcpc_dev;
+
+	/* Sync initial Type-C state if TCPC attached before extcon probed */
+	{
+		uint8_t init_state = tcpm_inquire_typec_attach_state(tcpc_dev);
+
+		if (init_state == TYPEC_ATTACHED_SRC) {
+			dev_info(extcon->dev, "initial Type-C SRC attached\n");
+			mtk_usb_extcon_set_role(extcon, USB_ROLE_HOST);
+		} else if (init_state == TYPEC_ATTACHED_SNK ||
+			   init_state == TYPEC_ATTACHED_NORP_SRC ||
+			   init_state == TYPEC_ATTACHED_CUSTOM_SRC ||
+			   init_state == TYPEC_ATTACHED_DBGACC_SNK) {
+			dev_info(extcon->dev,
+				 "initial Type-C SINK attached (state=%u, bypss=%d)\n",
+				 init_state, extcon->bypss_typec_sink);
+			extcon->sink_attached = true;
+			if (!extcon->bypss_typec_sink)
+				mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+			else
+				mod_delayed_work(extcon->extcon_wq,
+						 &extcon->wq_replug,
+						 msecs_to_jiffies(1200));
+		}
+	}
 
 	return 0;
 }
@@ -800,14 +848,6 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 		of_property_read_bool(dev->of_node,
 			"mediatek,bypss-typec-sink");
 
-#if IS_ENABLED(CONFIG_TCPC_CLASS)
-	ret = of_property_read_string(dev->of_node, "tcpc", &tcpc_name);
-	if (of_property_read_bool(dev->of_node, "mediatek,u2") && ret == 0
-		&& strcmp(tcpc_name, "type_c_port0") == 0) {
-		mtk_usb_extcon_procfs_init(extcon);
-	}
-#endif
-
 	extcon->extcon_wq = alloc_workqueue("extcon_usb",
 					    WQ_HIGHPRI | WQ_UNBOUND, 1);
 	if (!extcon->extcon_wq)
@@ -828,8 +868,21 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_TCPC_CLASS)
 	/* tcpc */
 	ret = mtk_usb_extcon_tcpc_init(extcon);
+	if (ret == -EPROBE_DEFER) {
+		power_supply_unreg_notifier(&extcon->psy_nb);
+		destroy_workqueue(extcon->extcon_wq);
+		if (extcon->role_sw)
+			usb_role_switch_put(extcon->role_sw);
+		return -EPROBE_DEFER;
+	}
 	if (ret < 0)
 		dev_err(dev, "failed to init tcpc\n");
+
+	ret = of_property_read_string(dev->of_node, "tcpc", &tcpc_name);
+	if (of_property_read_bool(dev->of_node, "mediatek,u2") && ret == 0
+		&& strcmp(tcpc_name, "type_c_port0") == 0) {
+		mtk_usb_extcon_procfs_init(extcon);
+	}
 #endif
 
 	platform_set_drvdata(pdev, extcon);
