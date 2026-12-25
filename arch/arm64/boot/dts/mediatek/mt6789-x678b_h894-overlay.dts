@@ -953,12 +953,22 @@
 				interrupt-parent = <&pio>;
 				interrupts = <0x0d 0x01 0x0d 0x00>;
 				debounce = <0x0d 0x00>;
-				pinctrl-names = "tran_fp_default", "tran_fp_pin_irq", "tran_fp_irq_pull_down", "tran_fp_reset_high", "tran_fp_reset_low";
+				pinctrl-names = "tran_fp_default", "tran_fp_pin_irq", "tran_fp_irq_pull_down", "tran_fp_reset_high", "tran_fp_reset_low", "tran_fp_spi_default", "tran_fp_spi_gpio";
+				chipone;
+				silead;
+				goodix;
+				focaltech;
+				fpc;
+				cdfinger;
+				sunwave;
+				egis;
 				pinctrl-0 = <&fingerprint_default>;
 				pinctrl-1 = <&fingerprint_eint>;
 				pinctrl-2 = <&fingerprint_eint_pull_down>;
 				pinctrl-3 = <&fingerprint_rst_one>;
 				pinctrl-4 = <&fingerprint_rst_zero>;
+				pinctrl-5 = <&fingerprint_default>;
+				pinctrl-6 = <&fingerprint_spi_gpio>;
 				status = "okay";
 				phandle = <0x6b>;
 			};
@@ -1206,19 +1216,25 @@
 				interrupt-parent = <&pio>;
 				interrupts = <0x0d 0x01 0x0d 0x00>;
 				debounce = <0x0d 0x00>;
-				irq-gpio = <0x0d>;
 				irq-gpio-std = <&pio>, <0x0d 0x00>;
-				reset-gpio = <0x06>;
 				reset-gpio-std = <&pio>, <0x06 0x00>;
-				tran,gpio_pwr = <0x41>;
 				tran,gpio_pwr-std = <&pio>, <0x41 0x00>;
-				pinctrl-names = "tran_fp_default", "tran_fp_pin_irq", "tran_fp_irq_pull_down", "tran_fp_reset_high", "tran_fp_reset_low";
+				pinctrl-names = "tran_fp_default", "tran_fp_pin_irq", "tran_fp_irq_pull_down", "tran_fp_reset_high", "tran_fp_reset_low", "tran_fp_spi_default", "tran_fp_spi_gpio";
 				chipone;
+				silead;
+				goodix;
+				focaltech;
+				fpc;
+				cdfinger;
+				sunwave;
+				egis;
 				pinctrl-0 = <&fingerprint_default>;
 				pinctrl-1 = <&fingerprint_eint>;
 				pinctrl-2 = <&fingerprint_eint_pull_down>;
 				pinctrl-3 = <&fingerprint_rst_one>;
 				pinctrl-4 = <&fingerprint_rst_zero>;
+				pinctrl-5 = <&fingerprint_default>;
+				pinctrl-6 = <&fingerprint_spi_gpio>;
 				status = "okay";
 			};
 		};
@@ -1231,6 +1247,20 @@
 
 			fingerprint_default: fingerprint_default {
 				phandle = <0x3f>;
+
+				pins_cmd_dat {
+					pinmux = <0x1e01 0x1f01 0x2001 0x2101>;
+					drive-strength = <0x01>;
+					bias-disable;
+				};
+			};
+
+			fingerprint_spi_gpio: finger_spi_gpio {
+				pins_cmd_dat {
+					pinmux = <0x1e00 0x1f00 0x2000 0x2100>;
+					slew-rate = <0x00>;
+					bias-disable;
+				};
 			};
 
 			fingerprint_eint: gpio13_eint {
