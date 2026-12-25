@@ -370,10 +370,12 @@ static u32 pe50_get_ita_pwr_lmt_by_vta(struct pe50_algo_info *info, u32 vta)
 	struct pe50_ta_auth_data *auth_data = &data->ta_auth_data;
 	u32 ita_pwr_lmt;
 
+	u32 pdp = min_t(u32, auth_data->pdp, 68);
+
 	if (!auth_data->pwr_lmt)
 		return data->ita_lmt;
 
-	ita_pwr_lmt = precise_div(auth_data->pdp * 1000000, vta);
+	ita_pwr_lmt = precise_div(pdp * 1000000, vta);
 	/* Round to nearest level */
 	if (auth_data->support_cc) {
 		ita_pwr_lmt /= auth_data->ita_step;

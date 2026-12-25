@@ -704,7 +704,9 @@ static int hl7138_plug_out(struct charger_device *chg_dev)
 	struct hl7138_chip *chip = charger_dev_get_drvdata(chg_dev);
 
 	dev_info(chip->dev, "%s\n", __func__);
-	hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0xc0);
+	if (chip->type != 3) /* Only master (type 3) handles plug_out, matching stock */
+		return 0;
+	hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0xff);
 	hl7138_i2c_write8(chip, HL7138_REG_ADC_CTRL0, 0x00);
 	return 0;
 }
@@ -935,10 +937,22 @@ static int hl7138_rfc_reset(struct charger_device *chg_dev)
 	int ret = 0, err;
 
 	mutex_lock(&chip->rfc_lock);
+	/* Match stock hl7138.ko (0x2af4..0x30c4): release DPDM with 0xfa first,
+	 * then clear DPDM_CFG0/1, ADC_CTRL0, and CTRL3 BIT(2).
+	 */
+	err = hl7138_i2c_write8(chip, HL7138_REG_DPDM_CFG0, 0xfa);
+	if (err < 0 && !ret)
+		ret = err;
 	err = hl7138_i2c_write8(chip, HL7138_REG_DPDM_CFG0, 0x00);
 	if (err < 0 && !ret)
 		ret = err;
 	err = hl7138_i2c_write8(chip, HL7138_REG_DPDM_CFG1, 0x00);
+	if (err < 0 && !ret)
+		ret = err;
+	err = hl7138_i2c_write8(chip, HL7138_REG_ADC_CTRL0, 0x00);
+	if (err < 0 && !ret)
+		ret = err;
+	err = hl7138_clr_bits(chip, HL7138_REG_CTRL3, BIT(2));
 	if (err < 0 && !ret)
 		ret = err;
 	mutex_unlock(&chip->rfc_lock);
@@ -1102,10 +1116,19 @@ static int hl7138_parse_dt(struct hl7138_chip *chip)
 	*desc = hl7138_desc_defval;
 	chip->desc = desc;
 	usb_control = of_find_compatible_node(NULL, NULL, "transsion, usb_control");
-	if (usb_control)
+	if (usb_control) {
 		of_property_read_u32(usb_control, "rfc_control_type",
 				     &chip->rfc_control_type);
-	of_node_put(usb_control);
+		of_node_put(usb_control);
+	} else {
+		usb_control = of_find_compatible_node(NULL, NULL, "tran,usb_switch");
+		if (usb_control) {
+			if (of_property_read_bool(usb_control, "switch_built_in_ic_half"))
+				chip->rfc_control_type = 3;
+			of_node_put(usb_control);
+		}
+	}
+	dev_info(chip->dev, "rfc_control_type=%u\n", chip->rfc_control_type);
 
 	if (!np)
 		return 0;
@@ -1119,6 +1142,13 @@ static int hl7138_parse_dt(struct hl7138_chip *chip)
 	for (i = 0; i < ARRAY_SIZE(hl7138_dtprops_bool); i++) {
 		const struct hl7138_dtprop_bool *p = &hl7138_dtprops_bool[i];
 
+		/*
+		 * Keep default IRQ mask bits (masked = true) when a DT child
+		 * such as standalone omits *_i_masked, preventing a UVLO IRQ
+		 * storm before VBUS is present.
+		 */
+		if (p->reg == HL7138_REG_INT_MSK)
+			continue;
 		*(bool *)((u8 *)desc + p->offset) =
 			of_property_read_bool(child, p->name);
 	}
@@ -1142,9 +1172,14 @@ static int hl7138_parse_dt(struct hl7138_chip *chip)
 
 static int hl7138_check_devinfo(struct hl7138_chip *chip)
 {
-	int ret, type_reg;
+	int ret = -ENXIO, type_reg, i;
 
-	ret = i2c_smbus_read_byte_data(chip->client, HL7138_REG_DEVICE_ID);
+	for (i = 0; i < 3; i++) {
+		ret = i2c_smbus_read_byte_data(chip->client, HL7138_REG_DEVICE_ID);
+		if (ret >= 0 || (ret != -ENXIO && ret != -EAGAIN))
+			break;
+		msleep(5);
+	}
 	dev_info(chip->dev, "%s ret=0x%x\n", __func__, ret);
 	if (ret < 0)
 		return ret;
@@ -1292,8 +1327,12 @@ static void hl7138_i2c_shutdown(struct i2c_client *client)
 
 	if (!chip)
 		return;
+	if (chip->irq > 0)
+		disable_irq(chip->irq);
 	hl7138_clr_bits(chip, HL7138_REG_CTRL0, HL7138_CHG_EN_MASK);
 	hl7138_clr_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
+	if (chip->chip_id == HL7139_DEVID && chip->chg_dev)
+		hl7138_rfc_reset(chip->chg_dev);
 }
 
 static int hl7138_i2c_suspend(struct device *dev)

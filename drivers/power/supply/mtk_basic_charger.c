@@ -688,7 +688,8 @@ static int do_algorithm(struct mtk_charger *info)
 			if ((alg->alg_id & info->mmi.active_fast_alg) == 0)
 				continue;
 
-			if (!info->enable_hv_charging ||
+			if (info->cmd_discharging ||
+			    !info->enable_hv_charging ||
 			    pdata->charging_current_limit == 0 ||
 			    pdata->input_current_limit == 0) {
 				chg_alg_get_prop(alg, ALG_MAX_VBUS, &val);
@@ -850,7 +851,8 @@ static int do_algorithm(struct mtk_charger *info)
 		}
 	}
 
-	if (pdata->input_current_limit == 0 ||
+	if (info->cmd_discharging ||
+	    pdata->input_current_limit == 0 ||
 	    pdata->charging_current_limit == 0)
 		charger_dev_enable(info->chg1_dev, false);
 	else {

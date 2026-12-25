@@ -101,7 +101,8 @@ static int mt5728_get_pg_state(struct mt5728_chip *chip)
 	if (!gpio_is_valid(chip->pg_gpio))
 		return 0;
 	desc = gpio_to_desc(chip->pg_gpio);
-	return desc ? gpiod_get_raw_value(desc) : 0;
+	/* Stock wireless_mt5728.ko mt5728_pg_int: GPIO low (0) = power on */
+	return desc ? !gpiod_get_raw_value(desc) : 0;
 }
 
 static int mt5728_set_vout_mv(struct mt5728_chip *chip, u16 mv)
@@ -119,19 +120,27 @@ static int mt5728_set_vout_mv(struct mt5728_chip *chip, u16 mv)
 static int mt5728_set_reverse(struct mt5728_chip *chip, bool en)
 {
 	mutex_lock(&chip->lock);
-	if (chip->pinctrl) {
-		if (en && chip->pin_rev_high)
-			pinctrl_select_state(chip->pinctrl, chip->pin_rev_high);
-		else if (!en && chip->pin_rev_low)
-			pinctrl_select_state(chip->pinctrl, chip->pin_rev_low);
-	}
 	if (!chip->primary_chg)
 		chip->primary_chg = get_charger_by_name("primary_chg");
-	if (chip->primary_chg) {
-		if (en)
+	if (en) {
+		if (chip->pinctrl && chip->pin_wired_close)
+			pinctrl_select_state(chip->pinctrl, chip->pin_wired_close);
+		if (chip->primary_chg) {
 			charger_dev_set_boost_current_limit(chip->primary_chg,
 							    chip->iboost_ua);
-		charger_dev_enable_otg(chip->primary_chg, en);
+			charger_dev_enable_otg(chip->primary_chg, true);
+		}
+		msleep(50);
+		if (chip->pinctrl && chip->pin_rev_high)
+			pinctrl_select_state(chip->pinctrl, chip->pin_rev_high);
+	} else {
+		if (chip->primary_chg)
+			charger_dev_enable_otg(chip->primary_chg, false);
+		if (chip->pinctrl && chip->pin_rev_low)
+			pinctrl_select_state(chip->pinctrl, chip->pin_rev_low);
+		msleep(50);
+		if (chip->pinctrl && chip->pin_wired_open)
+			pinctrl_select_state(chip->pinctrl, chip->pin_wired_open);
 	}
 	chip->reverse_en = en;
 	mutex_unlock(&chip->lock);
@@ -283,6 +292,13 @@ static void mt5728_init_pinctrl(struct mt5728_chip *chip)
 	if (IS_ERR(chip->pin_sleep_low)) chip->pin_sleep_low = NULL;
 	if (IS_ERR(chip->pin_wired_close)) chip->pin_wired_close = NULL;
 	if (IS_ERR(chip->pin_wired_open)) chip->pin_wired_open = NULL;
+	/* Ensure wired charging path is open and reverse/sleep states are idle */
+	if (chip->pin_rev_low)
+		pinctrl_select_state(chip->pinctrl, chip->pin_rev_low);
+	if (chip->pin_sleep_low)
+		pinctrl_select_state(chip->pinctrl, chip->pin_sleep_low);
+	if (chip->pin_wired_open)
+		pinctrl_select_state(chip->pinctrl, chip->pin_wired_open);
 }
 
 static int mt5728_probe(struct i2c_client *client)
@@ -339,6 +355,7 @@ static int mt5728_probe(struct i2c_client *client)
 	}
 
 	mt5728_init_pinctrl(chip);
+	chip->wls_online = !!mt5728_get_pg_state(chip);
 
 	chip->psy_desc.name = "wireless";
 	chip->psy_desc.type = POWER_SUPPLY_TYPE_WIRELESS;

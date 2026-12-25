@@ -746,14 +746,23 @@ static int rfc_parse_dt(struct mtk_rfc *rfc, const char **name)
 	u32 control_type;
 	int ret;
 
-	/* Other boards need their own GPIO/analog-switch routing implementation. */
+	/* Accept X6837 usb_control (type 1) and X678B usb_switch (built-in IC). */
 	np = of_find_node_by_name(NULL, "usb_control");
-	if (!np)
-		return -ENODEV;
-	ret = of_property_read_u32(np, "rfc_control_type", &control_type);
-	of_node_put(np);
-	if (ret || control_type != 1)
-		return ret ? ret : -EOPNOTSUPP;
+	if (np) {
+		ret = of_property_read_u32(np, "rfc_control_type", &control_type);
+		of_node_put(np);
+		if (ret || control_type != 1)
+			return ret ? ret : -EOPNOTSUPP;
+	} else {
+		np = of_find_compatible_node(NULL, NULL, "tran,usb_switch");
+		if (!np)
+			return -ENODEV;
+		if (!of_property_read_bool(np, "switch_built_in_ic")) {
+			of_node_put(np);
+			return -EOPNOTSUPP;
+		}
+		of_node_put(np);
+	}
 	np = of_find_compatible_node(NULL, NULL, "richtek,pca_rfc_ta");
 	if (!np || !of_device_is_available(np)) {
 		of_node_put(np);
@@ -796,12 +805,18 @@ static int rfc_pinctrl(struct device *dev)
 	int i, ret;
 
 	pinctrl = devm_pinctrl_get(dev);
-	if (IS_ERR(pinctrl))
-		return PTR_ERR(pinctrl);
+	if (IS_ERR(pinctrl)) {
+		dev_info(dev, "optional pinctrl unavailable (%ld), continuing\n",
+			 PTR_ERR(pinctrl));
+		return 0;
+	}
 	for (i = 0; i < ARRAY_SIZE(names); i++) {
 		state = pinctrl_lookup_state(pinctrl, names[i]);
-		if (IS_ERR(state))
-			return PTR_ERR(state);
+		if (IS_ERR(state)) {
+			dev_info(dev, "optional pinctrl state %s absent, skipping\n",
+				 names[i]);
+			continue;
+		}
 		ret = pinctrl_select_state(pinctrl, state);
 		if (ret)
 			return ret;
