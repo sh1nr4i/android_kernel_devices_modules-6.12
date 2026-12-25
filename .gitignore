@@ -173,3 +173,12 @@ sphinx_*/
 /kernel/configs/moto-mgk_64_k612-bogota.config
 /kernel/configs/moto-mgk_64_k612-taipei.config
 
+# Additional build/patch/python artifacts
+*.img
+*.ko.*
+*.log
+*.pyc
+*.rej
+*.tmp
+__pycache__/
+
