@@ -6566,6 +6566,7 @@ SKIP_WAIT_FRAME_DONE:
 		mtk_dsi_poweroff(dsi->slave_dsi);
 	}
 	if (dsi->panel && ((!new_doze_state && !skip_panel_switch) || force_lcm_update) &&
+	    system_state != SYSTEM_RESTART &&
 	    dsi->ext && dsi->ext->funcs && dsi->ext->funcs->lcm_power_set)
 		dsi->ext->funcs->lcm_power_set(dsi->panel, 0);
 

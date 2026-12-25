@@ -75,8 +75,7 @@ struct lcm_setting_table {
 static bool g_dim_enable;
 static bool g_need_dim_enable;
 static bool g_aod_enable;
-static bool g_recovery_boot;
-static bool g_recovery_bl_restored;
+static bool g_boot_bl_restored;
 static unsigned int g_last_bl_level;
 static unsigned int g_lcm_fresh_mode;
 static ktime_t g_lcm_unprepare_ktime;
@@ -234,7 +233,7 @@ static void nt37703_set_gpio(struct device *dev, const char *name, int value)
 {
 	struct gpio_desc *gpiod;
 
-	gpiod = devm_gpiod_get(dev, name, GPIOD_OUT_HIGH);
+	gpiod = devm_gpiod_get(dev, name, value ? GPIOD_OUT_HIGH : GPIOD_OUT_LOW);
 	if (IS_ERR(gpiod)) {
 		dev_err(dev, "nt37703: failed to get gpio %s: %ld\n",
 			name, PTR_ERR(gpiod));
@@ -330,7 +329,7 @@ static int lcm_prepare(struct drm_panel *panel)
 	push_table(ctx, lcm_initialization_setting,
 		   ARRAY_SIZE(lcm_initialization_setting));
 
-	if (ctx->error == 0 && g_recovery_boot && !g_recovery_bl_restored &&
+	if (ctx->error == 0 && !g_boot_bl_restored &&
 	    g_last_bl_level > 0) {
 		unsigned int level = g_last_bl_level;
 		unsigned int mapped;
@@ -345,10 +344,10 @@ static int lcm_prepare(struct drm_panel *panel)
 		bl_tb0[1] = (mapped >> 8) & 0x0f;
 		bl_tb0[2] = mapped & 0xff;
 		lcm_dcs_write(ctx, bl_tb0, ARRAY_SIZE(bl_tb0));
-		g_recovery_bl_restored = true;
+		g_boot_bl_restored = true;
 		restored_bl = true;
 		dev_info(ctx->dev,
-			 "nt37703: recovery re-init restored bl level=%u mapped=%u\n",
+			 "nt37703: boot re-init restored bl level=%u mapped=%u\n",
 			 level, mapped);
 	}
 
@@ -839,18 +838,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	ctx->prepared = true;
 	ctx->enabled = true;
-
-	{
-		struct device_node *chosen = of_find_node_by_path("/chosen");
-		int atag_len = 0;
-		const u32 *atag = chosen ?
-			of_get_property(chosen, "atag,boot", &atag_len) : NULL;
-
-		if (atag && atag_len >= (int)(3 * sizeof(u32)) && atag[2] == 2)
-			g_recovery_boot = true;
-		if (chosen)
-			of_node_put(chosen);
-	}
 
 	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs,
 		       DRM_MODE_CONNECTOR_DSI);
