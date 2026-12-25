@@ -520,16 +520,55 @@ static int rt9471_set_boost_current_limit(struct charger_device *chg_dev, u32 uA
 				  RT9471_OTGCC_MASK, (uA >= 1200000) ? RT9471_OTGCC_MASK : 0);
 }
 
+static int rt9471_trigger_bc12_i2c(struct rt9471_chip *chip)
+{
+	struct i2c_client *client = chip->client;
+	unsigned int val = 0;
+	u8 clr_buf[2], set_buf[2];
+	struct i2c_msg msgs[2];
+	int ret;
+
+	ret = regmap_read(chip->regmap, RT9471_REG_DPDMDET, &val);
+	if (ret)
+		return ret;
+
+	/* Match stock rt9471.ko __rt9471_enable_bc12(): clear then set bit 7 atomically. */
+	clr_buf[0] = RT9471_REG_DPDMDET;
+	clr_buf[1] = (u8)(val & 0x7f);
+	set_buf[0] = RT9471_REG_DPDMDET;
+	set_buf[1] = (u8)(val | 0x80);
+
+	msgs[0].addr = client->addr;
+	msgs[0].flags = 0;
+	msgs[0].len = sizeof(clr_buf);
+	msgs[0].buf = clr_buf;
+	msgs[1].addr = client->addr;
+	msgs[1].flags = 0;
+	msgs[1].len = sizeof(set_buf);
+	msgs[1].buf = set_buf;
+
+	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
+	if (ret == ARRAY_SIZE(msgs))
+		return 0;
+	return ret < 0 ? ret : -EIO;
+}
+
 static int rt9471_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
-	unsigned int bc12_val = 0, vbus_gd = 0;
+	unsigned int vbus_gd = 0;
 	int ret = 0;
 
 	mutex_lock(&chip->lock);
 	if (en) {
 		if (regmap_field_read(chip->rm_fields[F_ST_VBUS_GD], &vbus_gd) == 0)
 			chip->online = !!vbus_gd;
+
+		/* Never assert BC11_SET (stealing D+/D- from MUSB) when VBUS is absent. */
+		if (!chip->online) {
+			mutex_unlock(&chip->lock);
+			return 0;
+		}
 
 		/*
 		 * Both mtk_ctd and rt_pd_manager assert ONLINE=1 on Type-C attach,
@@ -541,24 +580,16 @@ static int rt9471_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 			mutex_unlock(&chip->lock);
 			return 0;
 		}
-		if (chip->online &&
-		    (chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_SDP ||
-		     chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_CDP)) {
+		if (chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_SDP ||
+		    chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_CDP) {
 			mutex_unlock(&chip->lock);
 			return 0;
-		}
-
-		/* Ensure RT9471 sees a clean 0 -> 1 edge on F_BC12_EN. */
-		if (regmap_field_read(chip->rm_fields[F_BC12_EN], &bc12_val) == 0 &&
-		    bc12_val) {
-			regmap_field_write(chip->rm_fields[F_BC12_EN], 0);
-			usleep_range(1000, 1500);
 		}
 
 		if (chip->usb_phy)
 			phy_set_mode_ext(chip->usb_phy, PHY_MODE_USB_DEVICE,
 					 PHY_MODE_BC11_SET);
-		ret = regmap_field_write(chip->rm_fields[F_BC12_EN], 1);
+		ret = rt9471_trigger_bc12_i2c(chip);
 		if (!ret) {
 			chip->bc12_en = true;
 			mod_delayed_work(system_wq, &chip->bc12_work,
@@ -796,9 +827,23 @@ static int rt9471_psy_set_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_ONLINE:
 		if (val->intval)
 			return rt9471_enable_chg_type_det(chip->chg_dev, true);
+		mutex_lock(&chip->lock);
+		{
+			unsigned int vbus_gd = 0;
+
+			if (regmap_field_read(chip->rm_fields[F_ST_VBUS_GD],
+					      &vbus_gd) == 0 && vbus_gd) {
+				chip->online = true;
+				mutex_unlock(&chip->lock);
+				dev_info_ratelimited(chip->dev,
+					"ignoring stale ONLINE=0 while VBUS_GD=1\n");
+				return 0;
+			}
+		}
 		chip->online = false;
 		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+		mutex_unlock(&chip->lock);
 		rt9471_enable_chg_type_det(chip->chg_dev, false);
 		if (chip->psy)
 			power_supply_changed(chip->psy);
@@ -860,6 +905,8 @@ static void rt9471_update_usb_type(struct rt9471_chip *chip)
 		chip->psy_type = POWER_SUPPLY_TYPE_USB;
 		break;
 	}
+	dev_info(chip->dev, "BC1.2 port_stat=%u -> type=%d usb_type=%d\n",
+		 port_stat, chip->psy_type, chip->psy_usb_type);
 }
 
 static void rt9471_finish_bc12(struct rt9471_chip *chip, bool from_work)
@@ -871,8 +918,14 @@ static void rt9471_finish_bc12(struct rt9471_chip *chip, bool from_work)
 		mutex_unlock(&chip->lock);
 		return;
 	}
-	if (from_work)
-		dev_info(chip->dev, "BC1.2 fallback sync\n");
+	if (from_work) {
+		unsigned int stat0 = 0, icstat = 0;
+
+		regmap_read(chip->regmap, RT9471_REG_STAT0, &stat0);
+		regmap_read(chip->regmap, RT9471_REG_ICSTAT, &icstat);
+		dev_info(chip->dev, "BC1.2 fallback sync stat0=0x%02x icstat=0x%02x\n",
+			 stat0, icstat);
+	}
 
 	rt9471_update_usb_type(chip);
 	regmap_field_write(chip->rm_fields[F_BC12_EN], 0);
@@ -908,24 +961,43 @@ static irqreturn_t rt9471_irq_handler(int irq, void *data)
 	if (regmap_bulk_read(chip->regmap, RT9471_REG_IRQ0, irqs, sizeof(irqs)) < 0)
 		return IRQ_HANDLED;
 
+	mutex_lock(&chip->lock);
+	prev_online = chip->online;
 	if (regmap_field_read(chip->rm_fields[F_ST_VBUS_GD], &vbus_gd) == 0)
 		chip->online = !!vbus_gd;
 
 	bc12_done = !!(irqs[0] & BIT(0));
+	if (chip->online != prev_online || bc12_done || (irqs[0] & BIT(1))) {
+		dev_info(chip->dev, "irq online %d->%d irq=%*ph\n",
+			 prev_online, chip->online, (int)sizeof(irqs), irqs);
+	}
+	if (!chip->online && ((irqs[0] & BIT(1)) || prev_online)) { /* DETACH / VBUS drop */
+		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+	} else if ((irqs[0] & BIT(7)) && chip->online && !bc12_done &&
+		   (!prev_online || (irqs[0] & BIT(1)))) { /* VBUS_GD rise or coalesced replug */
+		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+	}
+	mutex_unlock(&chip->lock);
+
 	if (bc12_done) { /* BC12_DONE */
 		cancel_delayed_work(&chip->bc12_work);
 		rt9471_finish_bc12(chip, false);
 	}
 	if (!chip->online && ((irqs[0] & BIT(1)) || prev_online)) { /* DETACH / VBUS drop */
-		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
-		chip->psy_type = POWER_SUPPLY_TYPE_USB;
 		rt9471_enable_chg_type_det(chip->chg_dev, false);
-	} else if ((irqs[0] & BIT(7)) && chip->online && !bc12_done) { /* VBUS_GD rise */
-		if (!prev_online) {
-			chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
-			chip->psy_type = POWER_SUPPLY_TYPE_USB;
+	} else if ((irqs[0] & BIT(7)) && chip->online && !bc12_done) { /* VBUS_GD rise / replug */
+		bool have_type;
+
+		mutex_lock(&chip->lock);
+		have_type = (chip->psy_usb_type != POWER_SUPPLY_USB_TYPE_UNKNOWN);
+		mutex_unlock(&chip->lock);
+		if (irqs[0] & BIT(1)) {
+			cancel_delayed_work(&chip->bc12_work);
+			rt9471_enable_chg_type_det(chip->chg_dev, false);
 		}
-		if (chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN)
+		if (!have_type)
 			rt9471_enable_chg_type_det(chip->chg_dev, true);
 	}
 	if (irqs[0] & BIT(3)) { /* CHG_DONE */
@@ -1199,6 +1271,24 @@ static void rt9471_remove(struct i2c_client *client)
 	}
 }
 
+static void rt9471_shutdown(struct i2c_client *client)
+{
+	struct rt9471_chip *chip = i2c_get_clientdata(client);
+
+	if (!chip)
+		return;
+	if (client->irq > 0)
+		disable_irq(client->irq);
+	cancel_delayed_work_sync(&chip->bc12_work);
+	mutex_lock(&chip->lock);
+	regmap_field_write(chip->rm_fields[F_BC12_EN], 0);
+	chip->bc12_en = false;
+	if (chip->usb_phy)
+		phy_set_mode_ext(chip->usb_phy, PHY_MODE_USB_DEVICE,
+				 PHY_MODE_BC11_CLR);
+	mutex_unlock(&chip->lock);
+}
+
 static const struct i2c_device_id rt9471_i2c_id[] = {
 	{ "rt9470", 0 },
 	{ "rt9471", 0 },
@@ -1217,6 +1307,7 @@ MODULE_DEVICE_TABLE(of, rt9471_of_match);
 static struct i2c_driver rt9471_i2c_driver = {
 	.probe = rt9471_probe,
 	.remove = rt9471_remove,
+	.shutdown = rt9471_shutdown,
 	.id_table = rt9471_i2c_id,
 	.driver = {
 		.name = "rt9471",

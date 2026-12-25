@@ -12,6 +12,7 @@
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/phy/phy.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/pm_wakeup.h>
@@ -36,7 +37,8 @@
 #define RFC_TARGET_VI		0xb2
 #define RFC_WATCHDOG		0xb3
 #define RFC_WATCHDOG_ENABLE	BIT(1)
-#define RFC_RETRIES		5
+#define RFC_RETRIES		6
+#define RFC_HANDSHAKE_RETRIES	2
 #define RFC_MAX_DATA		8
 
 struct mtk_rfc {
@@ -47,6 +49,10 @@ struct mtk_rfc {
 	struct tcpc_device *tcpc;
 	struct power_supply *psy;
 	struct phy *phy;
+	struct device *sw_dev;
+	struct pinctrl *sw_pinctrl;
+	struct pinctrl_state *sw_high1, *sw_high2;
+	struct pinctrl_state *sw_low1, *sw_low2;
 	struct wakeup_source *ws;
 	struct notifier_block tcp_nb;
 	struct notifier_block psy_nb;
@@ -61,6 +67,7 @@ struct mtk_rfc {
 	bool suspended;
 	bool stopping;
 	bool routed;
+	bool sw_to_cp;
 	bool authenticated;
 	bool charging;
 	bool budget_started;
@@ -70,7 +77,35 @@ struct mtk_rfc {
 	u32 watts, duration;
 	u32 vstep, istep, igap, igap_cv;
 	bool power_limited, meas_cap, status_cap, cc_cap, s65w;
+	spinlock_t diag_lock;
+	char diag[256];
 };
+
+static void rfc_set_diag(struct mtk_rfc *rfc, const char *fmt, ...)
+{
+	unsigned long flags;
+	va_list args;
+
+	spin_lock_irqsave(&rfc->diag_lock, flags);
+	va_start(args, fmt);
+	vscnprintf(rfc->diag, sizeof(rfc->diag), fmt, args);
+	va_end(args);
+	spin_unlock_irqrestore(&rfc->diag_lock, flags);
+}
+
+static ssize_t rfc_diag_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct mtk_rfc *rfc = dev_get_drvdata(dev);
+	unsigned long flags;
+	ssize_t len;
+
+	spin_lock_irqsave(&rfc->diag_lock, flags);
+	len = scnprintf(buf, PAGE_SIZE, "%s\n", rfc->diag);
+	spin_unlock_irqrestore(&rfc->diag_lock, flags);
+	return len;
+}
+static DEVICE_ATTR_RO(rfc_diag);
 
 /* CRC-8 MSB, polynomial 0x07, initial remainder zero (not SMBus PEC). */
 static u8 rfc_crc(const u8 *data, size_t size)
@@ -100,23 +135,46 @@ static int rfc_dcp(struct mtk_rfc *rfc)
 	union power_supply_propval val;
 	int ret;
 
-	if (!rfc_sink(rfc) || tcpm_inquire_pd_connected(rfc->tcpc) ||
-	    tcpm_inquire_pd_prev_connected(rfc->tcpc))
+	if (!rfc_sink(rfc)) {
+		rfc_set_diag(rfc, "dcp:not_sink state=%u",
+			     tcpm_inquire_typec_attach_state(rfc->tcpc));
 		return -ENOTCONN;
+	}
+	if (tcpm_inquire_pd_connected(rfc->tcpc) ||
+	    tcpm_inquire_pd_prev_connected(rfc->tcpc)) {
+		rfc_set_diag(rfc, "dcp:pd_conn=%d pd_prev=%d",
+			     tcpm_inquire_pd_connected(rfc->tcpc),
+			     tcpm_inquire_pd_prev_connected(rfc->tcpc));
+		return -ENOTCONN;
+	}
 	ret = power_supply_get_property(rfc->psy, POWER_SUPPLY_PROP_ONLINE, &val);
-	if (ret)
+	if (ret) {
+		rfc_set_diag(rfc, "dcp:online_err=%d", ret);
 		return ret;
-	if (!val.intval)
+	}
+	if (!val.intval) {
+		rfc_set_diag(rfc, "dcp:offline");
 		return -ENOTCONN;
+	}
 	ret = power_supply_get_property(rfc->psy, POWER_SUPPLY_PROP_TYPE, &val);
-	if (ret)
+	if (ret) {
+		rfc_set_diag(rfc, "dcp:type_err=%d", ret);
 		return ret;
-	if (val.intval != POWER_SUPPLY_TYPE_USB_DCP)
+	}
+	if (val.intval != POWER_SUPPLY_TYPE_USB_DCP) {
+		rfc_set_diag(rfc, "dcp:type=%d", val.intval);
 		return -ENOTCONN;
+	}
 	ret = power_supply_get_property(rfc->psy, POWER_SUPPLY_PROP_USB_TYPE, &val);
-	if (ret)
+	if (ret) {
+		rfc_set_diag(rfc, "dcp:usb_type_err=%d", ret);
 		return ret;
-	return val.intval == POWER_SUPPLY_USB_TYPE_DCP ? 0 : -ENOTCONN;
+	}
+	if (val.intval != POWER_SUPPLY_USB_TYPE_DCP) {
+		rfc_set_diag(rfc, "dcp:usb_type=%d", val.intval);
+		return -ENOTCONN;
+	}
+	return 0;
 }
 
 static int rfc_connected(struct mtk_rfc *rfc)
@@ -143,7 +201,7 @@ static int rfc_ready(struct mtk_rfc *rfc)
 	return 0;
 }
 
-/* Keep the paired CP gate held across retries, as in the X6837 transport. */
+/* Toggle the paired CP gate on every retry, matching stock rfc_ta.ko. */
 static int rfc_transfer(struct mtk_rfc *rfc, u8 reg, void *data,
 			size_t size, bool write)
 {
@@ -164,16 +222,23 @@ static int rfc_transfer(struct mtk_rfc *rfc, u8 reg, void *data,
 	}
 	tx[tx_size - 1] = rfc_crc(tx, tx_size - 1);
 
-	ret = rfc_connected(rfc);
-	if (ret)
-		return ret;
-	ret = charger_dev_i2c_trans(rfc->cp, true);
-	if (ret)
-		goto close_gate;
 	for (attempt = 0; attempt < RFC_RETRIES; attempt++) {
 		ret = rfc_connected(rfc);
 		if (ret)
-			goto close_gate;
+			return ret;
+		ret = charger_dev_i2c_trans(rfc->cp, true);
+		if (ret) {
+			/* Even a failed true call retains the HL7138 I/O mutex. */
+			close_ret = charger_dev_i2c_trans(rfc->cp, false);
+			dev_info_ratelimited(&rfc->client->dev,
+					     "RFC gate open fail reg=0x%02x try=%d ret=%d close=%d\n",
+					     reg, attempt, ret, close_ret);
+			if (close_ret)
+				return close_ret;
+			if (attempt + 1 < RFC_RETRIES)
+				msleep(10);
+			continue;
+		}
 		ret = i2c_master_send(rfc->client, tx, tx_size);
 		if (ret != (int)tx_size) {
 			ret = ret < 0 ? ret : -EIO;
@@ -183,7 +248,7 @@ static int rfc_transfer(struct mtk_rfc *rfc, u8 reg, void *data,
 			usleep_range(800, 1000);
 			ret = rfc_connected(rfc);
 			if (ret)
-				goto close_gate;
+				goto close_fail;
 			ret = i2c_master_recv(rfc->client, rx, size + 1);
 			if (ret != (int)size + 1) {
 				ret = ret < 0 ? ret : -EIO;
@@ -195,24 +260,29 @@ static int rfc_transfer(struct mtk_rfc *rfc, u8 reg, void *data,
 			}
 		}
 		ret = rfc_connected(rfc);
-		if (!ret)
-			break;
-retry:
-		if (attempt + 1 < RFC_RETRIES) {
-			if (attempt < 2)
-				udelay(20);
-			else
-				usleep_range(500, 1000);
+		if (!ret) {
+			close_ret = charger_dev_i2c_trans(rfc->cp, false);
+			usleep_range(800, 1000);
+			if (close_ret)
+				return close_ret;
+			if (!write)
+				memcpy(data, rx, size);
+			return 0;
 		}
+close_fail:
+		close_ret = charger_dev_i2c_trans(rfc->cp, false);
+		return close_ret ? close_ret : ret;
+retry:
+		close_ret = charger_dev_i2c_trans(rfc->cp, false);
+		if (attempt + 1 == RFC_RETRIES)
+			dev_info_ratelimited(&rfc->client->dev,
+					     "RFC xfer fail reg=0x%02x wr=%d tries=%d ret=%d\n",
+					     reg, write, attempt + 1, ret);
+		if (close_ret)
+			return close_ret;
+		if (attempt + 1 < RFC_RETRIES)
+			msleep(10);
 	}
-close_gate:
-	/* Even a failed true call retains the HL7138 I/O mutex. */
-	close_ret = charger_dev_i2c_trans(rfc->cp, false);
-	usleep_range(800, 1000);
-	if (close_ret)
-		return close_ret;
-	if (!ret && !write)
-		memcpy(data, rx, size);
 	return ret;
 }
 
@@ -290,6 +360,29 @@ static int rfc_reset(struct mtk_rfc *rfc)
 	return ret ? ret : target_ret;
 }
 
+static int rfc_switch_dpdm(struct mtk_rfc *rfc, bool to_cp)
+{
+	int ret, tmp;
+	bool changed = (rfc->sw_to_cp != to_cp);
+
+	if (!rfc->sw_pinctrl)
+		return 0;
+	ret = pinctrl_select_state(rfc->sw_pinctrl,
+				   to_cp ? rfc->sw_high1 : rfc->sw_low1);
+	tmp = pinctrl_select_state(rfc->sw_pinctrl,
+				   to_cp ? rfc->sw_high2 : rfc->sw_low2);
+	if (!ret)
+		ret = tmp;
+	if (ret)
+		dev_err(&rfc->client->dev, "usb_switch mux %s failed: %d\n",
+			to_cp ? "high" : "low", ret);
+	else if (changed)
+		dev_info(&rfc->client->dev, "usb_switch mux -> %s\n",
+			 to_cp ? "cp" : "usb");
+	rfc->sw_to_cp = to_cp ? true : !!ret;
+	return ret;
+}
+
 static int rfc_release(struct mtk_rfc *rfc)
 {
 	int ret = 0, tmp;
@@ -297,10 +390,13 @@ static int rfc_release(struct mtk_rfc *rfc)
 	rfc->authenticated = false;
 	rfc->charging = false;
 	cancel_delayed_work(&rfc->limit_work);
-	if (!rfc->routed)
+	if (!rfc->routed && !rfc->sw_to_cp)
 		return 0;
 	/* i2c_trans(false) is only valid paired with true in rfc_transfer. */
 	ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_HIZ, DPDM_HIZ, true);
+	tmp = rfc_switch_dpdm(rfc, false);
+	if (!ret)
+		ret = tmp;
 	/* Leave the USB PHY in normal USB mode, as on BC1.2 detach. */
 	tmp = phy_set_mode_ext(rfc->phy, PHY_MODE_USB_DEVICE, PHY_MODE_BC11_SW_CLR);
 	if (!ret)
@@ -313,7 +409,7 @@ static int rfc_release(struct mtk_rfc *rfc)
 
 static int rfc_handshake(struct mtk_rfc *rfc)
 {
-	int ret, dp, dm;
+	int ret, dp1 = -1, dm1 = -1, dp2 = -1, dm2 = -1, attempt;
 
 	ret = rfc_connected(rfc);
 	if (ret)
@@ -326,37 +422,60 @@ static int rfc_handshake(struct mtk_rfc *rfc)
 	ret = phy_set_mode_ext(rfc->phy, PHY_MODE_USB_DEVICE, PHY_MODE_BC11_SW_CLR);
 	if (ret)
 		return ret;
-	ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_3P3V, DPDM_3P3V, true);
+	ret = rfc_switch_dpdm(rfc, true);
 	if (ret)
 		return ret;
+	/* Match stock tran_usb_switch_ctl(): wait 20 ms after muxing DP/DM. */
 	msleep(20);
-	ret = rfc_connected(rfc);
-	if (ret)
-		return ret;
-	ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_0V, DPDM_3P3V, false);
-	if (ret)
-		return ret;
-	usleep_range(5000, 5500);
-	dp = charger_dev_get_rfc_dp_dm(rfc->cp, true);
-	dm = charger_dev_get_rfc_dp_dm(rfc->cp, false);
-	if (dp < 0 || dm < 0)
-		return dp < 0 ? dp : dm;
-	if (dp || !dm)
-		return -ENODEV;
-	ret = rfc_connected(rfc);
-	if (ret)
-		return ret;
-	ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_3P3V, DPDM_3P3V, false);
-	if (ret)
-		return ret;
-	msleep(20);
-	dp = charger_dev_get_rfc_dp_dm(rfc->cp, true);
-	dm = charger_dev_get_rfc_dp_dm(rfc->cp, false);
-	if (dp < 0 || dm < 0)
-		return dp < 0 ? dp : dm;
-	if (!dp || !dm)
-		return -ENODEV;
-	return rfc_connected(rfc);
+	for (attempt = 0; attempt < RFC_HANDSHAKE_RETRIES; attempt++) {
+		ret = rfc_connected(rfc);
+		if (ret)
+			return ret;
+		ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_3P3V, DPDM_3P3V, true);
+		if (ret)
+			return ret;
+		msleep(20);
+		ret = rfc_connected(rfc);
+		if (ret)
+			return ret;
+		ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_0V, DPDM_3P3V, false);
+		if (ret)
+			return ret;
+		usleep_range(5000, 5500);
+		dm1 = charger_dev_get_rfc_dp_dm(rfc->cp, false);
+		dp1 = charger_dev_get_rfc_dp_dm(rfc->cp, true);
+		if (dp1 < 0 || dm1 < 0)
+			return dp1 < 0 ? dp1 : dm1;
+		ret = rfc_connected(rfc);
+		if (ret)
+			return ret;
+		ret = charger_dev_set_rfc_dp_dm(rfc->cp, DPDM_3P3V, DPDM_3P3V, false);
+		if (ret)
+			return ret;
+		msleep(15);
+		dm2 = charger_dev_get_rfc_dp_dm(rfc->cp, false);
+		dp2 = charger_dev_get_rfc_dp_dm(rfc->cp, true);
+		if (dp2 < 0 || dm2 < 0)
+			return dp2 < 0 ? dp2 : dm2;
+		if (!dp1 && dm1 && dp2 && dm2) {
+			/* Match stock dv2_is_rfc_adapter(): settle 100 ms before I2C. */
+			dev_info_ratelimited(&rfc->client->dev,
+					     "RFC handshake ok try=%d s1=(%d,%d) s2=(%d,%d)\n",
+					     attempt, dp1, dm1, dp2, dm2);
+			rfc_set_diag(rfc, "hs:ok try=%d s1=(%d,%d) s2=(%d,%d)",
+				     attempt, dp1, dm1, dp2, dm2);
+			msleep(100);
+			return rfc_connected(rfc);
+		}
+		dev_info_ratelimited(&rfc->client->dev,
+				     "RFC handshake mismatch try=%d s1=(%d,%d) s2=(%d,%d)\n",
+				     attempt, dp1, dm1, dp2, dm2);
+		rfc_set_diag(rfc, "hs:mismatch try=%d s1=(%d,%d) s2=(%d,%d)",
+			     attempt, dp1, dm1, dp2, dm2);
+		if (attempt + 1 < RFC_HANDSHAKE_RETRIES)
+			msleep(10);
+	}
+	return -ENODEV;
 }
 
 static u32 rfc_power_duration(u32 status, u32 watts)
@@ -447,23 +566,40 @@ static int rfc_authentication(struct adapter_device *adapter,
 		goto out;
 	}
 	ret = rfc_handshake(rfc);
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev, "RFC handshake fail(%d)\n", ret);
 		goto fail;
+	}
 	ret = rfc_read32(rfc, RFC_MIN_VI, &min_vi);
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev, "RFC read MIN_VI fail(%d)\n", ret);
+		rfc_set_diag(rfc, "read:MIN_VI fail=%d", ret);
 		goto fail;
+	}
 	ret = rfc_read(rfc, RFC_MANUFACTURER, manufacturer, sizeof(manufacturer));
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev, "RFC read MFR fail(%d)\n", ret);
+		rfc_set_diag(rfc, "read:MFR fail=%d", ret);
 		goto fail;
+	}
 	ret = rfc_read32(rfc, RFC_MAX_VI, &max_vi);
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev, "RFC read MAX_VI fail(%d)\n", ret);
+		rfc_set_diag(rfc, "read:MAX_VI fail=%d", ret);
 		goto fail;
+	}
 	ret = rfc_read(rfc, RFC_POWER, power, sizeof(power));
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev, "RFC read POWER fail(%d)\n", ret);
+		rfc_set_diag(rfc, "read:POWER fail=%d", ret);
 		goto fail;
+	}
 	ret = rfc_read32(rfc, RFC_STATUS, &status);
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev, "RFC read STATUS fail(%d)\n", ret);
+		rfc_set_diag(rfc, "read:STATUS fail=%d", ret);
 		goto fail;
+	}
 	rfc->vmin = min_vi & 0xffff;
 	rfc->imin = min_vi >> 16;
 	rfc->vmax = max_vi & 0xffff;
@@ -471,8 +607,16 @@ static int rfc_authentication(struct adapter_device *adapter,
 	rfc->watts = get_unaligned_le16(power) / 10;
 	rfc->duration = rfc_power_duration(status, rfc->watts);
 	ret = rfc_check_caps(rfc, data);
-	if (ret)
+	if (ret) {
+		dev_info_ratelimited(&rfc->client->dev,
+				     "RFC caps mismatch(%d): v=%u-%u i=%u-%u w=%u (req v=%d-%d i>=%d)\n",
+				     ret, rfc->vmin, rfc->vmax, rfc->imin, rfc->imax, rfc->watts,
+				     data->vcap_min, data->vcap_max, data->icap_min);
+		rfc_set_diag(rfc, "caps:err=%d v=%u-%u i=%u-%u w=%u req=%d-%d/%d",
+			     ret, rfc->vmin, rfc->vmax, rfc->imin, rfc->imax, rfc->watts,
+			     data->vcap_min, data->vcap_max, data->icap_min);
 		goto fail;
+	}
 	/* The only adapter-specific initialization in stock pca_rfc_ta. */
 	if (!memcmp(manufacturer, "ABCDIP33", sizeof(manufacturer))) {
 		ret = rfc_target(rfc, 5500, 2200);
@@ -494,6 +638,9 @@ static int rfc_authentication(struct adapter_device *adapter,
 		 "RFC %.8s: %u-%u mV, %u-%u mA, %u W, %u s\n",
 		 manufacturer, rfc->vmin, rfc->vmax,
 		 rfc->imin, rfc->imax, rfc->watts, rfc->duration);
+	rfc_set_diag(rfc, "ok:%.8s %u-%umV %u-%umA %uW %us",
+		     manufacturer, rfc->vmin, rfc->vmax,
+		     rfc->imin, rfc->imax, rfc->watts, rfc->duration);
 	goto out;
 fail:
 	rfc_release(rfc);
@@ -671,7 +818,8 @@ static void rfc_detach_work(struct work_struct *work)
 
 	mutex_lock(&rfc->lock);
 	__pm_stay_awake(rfc->ws);
-	if (rfc->session_generation != atomic_read(&rfc->generation)) {
+	if (rfc->session_generation != atomic_read(&rfc->generation) ||
+	    (rfc->sw_to_cp && rfc_dcp(rfc))) {
 		notify = rfc->authenticated;
 		rfc_release(rfc);
 	}
@@ -824,8 +972,60 @@ static int rfc_pinctrl(struct device *dev)
 	return 0;
 }
 
+static int rfc_init_usb_switch(struct mtk_rfc *rfc)
+{
+	struct device_node *np;
+	struct platform_device *pdev;
+	int ret;
+
+	np = of_find_compatible_node(NULL, NULL, "tran,usb_switch");
+	if (!np)
+		return 0;
+	if (!of_property_read_bool(np, "switch_built_in_ic_half")) {
+		of_node_put(np);
+		return 0;
+	}
+	pdev = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!pdev)
+		return -EPROBE_DEFER;
+	rfc->sw_dev = &pdev->dev;
+	rfc->sw_pinctrl = pinctrl_get(rfc->sw_dev);
+	if (IS_ERR(rfc->sw_pinctrl)) {
+		ret = PTR_ERR(rfc->sw_pinctrl);
+		rfc->sw_pinctrl = NULL;
+		return ret;
+	}
+	rfc->sw_high1 = pinctrl_lookup_state(rfc->sw_pinctrl,
+					     "dv2_usb_switch_gpio_high1");
+	if (IS_ERR(rfc->sw_high1))
+		return PTR_ERR(rfc->sw_high1);
+	rfc->sw_high2 = pinctrl_lookup_state(rfc->sw_pinctrl,
+					     "dv2_usb_switch_gpio_high2");
+	if (IS_ERR(rfc->sw_high2))
+		return PTR_ERR(rfc->sw_high2);
+	rfc->sw_low1 = pinctrl_lookup_state(rfc->sw_pinctrl,
+					    "dv2_usb_switch_gpio_low1");
+	if (IS_ERR(rfc->sw_low1))
+		return PTR_ERR(rfc->sw_low1);
+	rfc->sw_low2 = pinctrl_lookup_state(rfc->sw_pinctrl,
+					    "dv2_usb_switch_gpio_low2");
+	if (IS_ERR(rfc->sw_low2))
+		return PTR_ERR(rfc->sw_low2);
+	ret = rfc_switch_dpdm(rfc, false);
+	if (ret)
+		return ret;
+	dev_info(&rfc->client->dev,
+		 "acquired tran,usb_switch switch_built_in_ic_half pinctrl\n");
+	return 0;
+}
+
 static void rfc_put_dependencies(struct mtk_rfc *rfc)
 {
+	if (!IS_ERR_OR_NULL(rfc->sw_pinctrl))
+		pinctrl_put(rfc->sw_pinctrl);
+	if (rfc->sw_dev)
+		put_device(rfc->sw_dev);
 	if (!IS_ERR_OR_NULL(rfc->phy))
 		phy_put(rfc->primary->dev.parent, rfc->phy);
 	if (rfc->psy)
@@ -852,6 +1052,8 @@ static int rfc_probe(struct i2c_client *client)
 		return -ENOMEM;
 	rfc->client = client;
 	mutex_init(&rfc->lock);
+	spin_lock_init(&rfc->diag_lock);
+	strscpy(rfc->diag, "idle", sizeof(rfc->diag));
 	atomic_set(&rfc->generation, 0);
 	atomic_set(&rfc->cable_generation, 0);
 	INIT_WORK(&rfc->detach_work, rfc_detach_work);
@@ -882,6 +1084,9 @@ static int rfc_probe(struct i2c_client *client)
 	ret = rfc_pinctrl(dev);
 	if (ret)
 		goto put_dependencies;
+	ret = rfc_init_usb_switch(rfc);
+	if (ret)
+		goto put_dependencies;
 	rfc->ws = wakeup_source_register(dev, "rfc_adapter");
 	if (!rfc->ws) {
 		ret = -ENOMEM;
@@ -900,6 +1105,7 @@ static int rfc_probe(struct i2c_client *client)
 	ret = power_supply_reg_notifier(&rfc->psy_nb);
 	if (ret)
 		goto unregister_tcp;
+	device_create_file(dev, &dev_attr_rfc_diag);
 	dev_info(dev, "registered %s (RFC, gap CV %u mA)\n", name, rfc->igap_cv);
 	return 0;
 
@@ -940,6 +1146,7 @@ static void rfc_remove(struct i2c_client *client)
 {
 	struct mtk_rfc *rfc = i2c_get_clientdata(client);
 
+	device_remove_file(&client->dev, &dev_attr_rfc_diag);
 	rfc_shutdown(client);
 	power_supply_unreg_notifier(&rfc->psy_nb);
 	unregister_tcp_dev_notifier(rfc->tcpc, &rfc->tcp_nb, TCP_NOTIFY_TYPE_ALL);

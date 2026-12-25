@@ -832,8 +832,8 @@ static void check_dynamic_mivr(struct mtk_charger *info)
 		if (alg == NULL)
 			continue;
 
-		ret = chg_alg_is_algo_ready(alg);
-		if (ret == ALG_RUNNING) {
+		ret = chg_alg_is_algo_running(alg);
+		if (ret > 0) {
 			is_fast_charge = true;
 			break;
 		}
@@ -1132,8 +1132,8 @@ static ssize_t Pump_Express_show(struct device *dev,
 		alg = pinfo->alg[i];
 		if (alg == NULL)
 			continue;
-		ret = chg_alg_is_algo_ready(alg);
-		if (ret == ALG_RUNNING) {
+		ret = chg_alg_is_algo_running(alg);
+		if (ret > 0) {
 			is_ta_detected = true;
 			break;
 		}
@@ -1162,8 +1162,8 @@ static ssize_t Charging_mode_show(struct device *dev,
 		alg = pinfo->alg[i];
 		if (alg == NULL)
 			continue;
-		ret = chg_alg_is_algo_ready(alg);
-		if (ret == ALG_RUNNING) {
+		ret = chg_alg_is_algo_running(alg);
+		if (ret > 0) {
 			is_ta_detected = true;
 			break;
 		}
@@ -1200,13 +1200,33 @@ static ssize_t Charging_mode_show(struct device *dev,
 
 static DEVICE_ATTR_RO(Charging_mode);
 
+static bool mtk_is_charger_on(struct mtk_charger *info);
+
+static void mtk_chg_retrigger_rfc(struct mtk_charger *info)
+{
+	struct chg_alg_device *alg;
+
+	if (!info || !info->dvchg1_dev || !mtk_is_charger_on(info))
+		return;
+	if (info->chr_type != POWER_SUPPLY_TYPE_USB_DCP)
+		return;
+	alg = get_chg_alg_by_name("pe5");
+	if (alg && chg_alg_is_algo_running(alg) > 0)
+		return;
+	chr_err("%s: resetting RFC DPDM before PE5 re-auth\n", __func__);
+	charger_dev_soft_reset(info->dvchg1_dev);
+}
+
 static void mtk_chg_apply_watt_limit(struct mtk_charger *info, int watts,
 				     bool wakeup)
 {
+	int prev, i;
+
 	if (!info)
 		return;
+	prev = info->charge_watt_limit;
 	if (watts == 0)
-		watts = 15;
+		watts = 68;
 	if (watts < 5)
 		watts = 5;
 	if (watts > 68)
@@ -1221,10 +1241,17 @@ static void mtk_chg_apply_watt_limit(struct mtk_charger *info, int watts,
 		info->enable_hv_charging = true;
 		info->mmi.force_pmic_icl_ma = 0;
 		info->mmi.force_cp_fcc_ma = (watts >= 68) ? 0 : min(6150, watts * 1000 / 11);
+		info->sc.disable_charger = false;
+		if (info->battery_temp < 44) {
+			for (i = 0; i < CHGS_SETTING_MAX; i++)
+				info->chg_data[i].thermal_charging_current_limit = -1;
+		}
 	}
-	chr_info("%s: watt_limit=%dW hv=%d icl=%dmA cp_fcc=%dmA\n",
-		 __func__, info->charge_watt_limit, info->enable_hv_charging,
-		 info->mmi.force_pmic_icl_ma, info->mmi.force_cp_fcc_ma);
+	chr_err("%s: watt_limit=%dW hv=%d icl=%dmA cp_fcc=%dmA\n",
+		__func__, info->charge_watt_limit, info->enable_hv_charging,
+		info->mmi.force_pmic_icl_ma, info->mmi.force_cp_fcc_ma);
+	if (wakeup && prev <= 15 && watts >= 68 && !info->cmd_discharging)
+		mtk_chg_retrigger_rfc(info);
 	if (wakeup)
 		_wake_up_charger(info);
 }
@@ -1254,7 +1281,11 @@ static ssize_t High_voltage_chg_enable_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(High_voltage_chg_enable);
+static struct device_attribute dev_attr_High_voltage_chg_enable = {
+	.attr = { .name = "High_voltage_chg_enable", .mode = 0666 },
+	.show = High_voltage_chg_enable_show,
+	.store = High_voltage_chg_enable_store,
+};
 
 static ssize_t charge_watt_limit_show(struct device *dev,
 				      struct device_attribute *attr, char *buf)
@@ -1277,7 +1308,11 @@ static ssize_t charge_watt_limit_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(charge_watt_limit);
+static struct device_attribute dev_attr_charge_watt_limit = {
+	.attr = { .name = "charge_watt_limit", .mode = 0666 },
+	.show = charge_watt_limit_show,
+	.store = charge_watt_limit_store,
+};
 
 static ssize_t charge_profile_show(struct device *dev,
 				   struct device_attribute *attr, char *buf)
@@ -1302,7 +1337,7 @@ static ssize_t charge_profile_store(struct device *dev,
 
 	if (!pinfo)
 		return -EINVAL;
-	if (sysfs_streq(buf, "low"))
+	if (sysfs_streq(buf, "low") || sysfs_streq(buf, "slow"))
 		watts = 8;
 	else if (sysfs_streq(buf, "default") || sysfs_streq(buf, "normal"))
 		watts = 15;
@@ -1314,17 +1349,23 @@ static ssize_t charge_profile_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(charge_profile);
+static struct device_attribute dev_attr_charge_profile = {
+	.attr = { .name = "charge_profile", .mode = 0666 },
+	.show = charge_profile_show,
+	.store = charge_profile_store,
+};
 
-static int chihiro_bypass_energy = 100;
-static bool chihiro_bypass_energy_active;
+static int chg_bypass_energy = 100;
+static bool chg_bypass_energy_active;
 
 static void mtk_chg_set_bypass(struct mtk_charger *info, bool en)
 {
+	bool prev;
 	int i;
 
 	if (!info)
 		return;
+	prev = info->cmd_discharging;
 	info->cmd_discharging = en;
 	if (en) {
 		for (i = 0; i < MAX_ALG_NO; i++) {
@@ -1333,7 +1374,11 @@ static void mtk_chg_set_bypass(struct mtk_charger *info, bool en)
 		}
 		if (info->chg1_dev)
 			charger_dev_enable(info->chg1_dev, false);
+	} else if (prev && info->charge_watt_limit > 15) {
+		mtk_chg_retrigger_rfc(info);
 	}
+	chr_err("%s: bypass=%d (watt_limit=%dW)\n",
+		__func__, en ? 1 : 0, info->charge_watt_limit);
 	_wake_up_charger(info);
 }
 
@@ -1358,7 +1403,11 @@ static ssize_t bypass_charger_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(bypass_charger);
+static struct device_attribute dev_attr_bypass_charger = {
+	.attr = { .name = "bypass_charger", .mode = 0666 },
+	.show = bypass_charger_show,
+	.store = bypass_charger_store,
+};
 
 static ssize_t tran_aichg_disable_charger_show(struct device *dev,
 					       struct device_attribute *attr,
@@ -1382,12 +1431,16 @@ static ssize_t tran_aichg_disable_charger_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(tran_aichg_disable_charger);
+static struct device_attribute dev_attr_tran_aichg_disable_charger = {
+	.attr = { .name = "tran_aichg_disable_charger", .mode = 0666 },
+	.show = tran_aichg_disable_charger_show,
+	.store = tran_aichg_disable_charger_store,
+};
 
 static ssize_t bypass_energy_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, "%d\n", chihiro_bypass_energy);
+	return snprintf(buf, PAGE_SIZE, "%d\n", chg_bypass_energy);
 }
 
 static ssize_t bypass_energy_store(struct device *dev,
@@ -1399,16 +1452,20 @@ static ssize_t bypass_energy_store(struct device *dev,
 
 	if (!pinfo || kstrtoint(buf, 0, &val) || val < 1 || val > 100)
 		return -EINVAL;
-	chihiro_bypass_energy = val;
+	chg_bypass_energy = val;
 	if (val >= 100)
-		chihiro_bypass_energy_active = false;
+		chg_bypass_energy_active = false;
 	_wake_up_charger(pinfo);
 	return size;
 }
 
-static DEVICE_ATTR_RW(bypass_energy);
+static struct device_attribute dev_attr_bypass_energy = {
+	.attr = { .name = "bypass_energy", .mode = 0666 },
+	.show = bypass_energy_show,
+	.store = bypass_energy_store,
+};
 
-static int chihiro_limit_show(struct seq_file *m, void *data)
+static int charge_limit_show(struct seq_file *m, void *data)
 {
 	struct mtk_charger *info = m->private;
 
@@ -1419,12 +1476,12 @@ static int chihiro_limit_show(struct seq_file *m, void *data)
 	return 0;
 }
 
-static int chihiro_limit_open(struct inode *node, struct file *file)
+static int charge_limit_open(struct inode *node, struct file *file)
 {
-	return single_open(file, chihiro_limit_show, pde_data(node));
+	return single_open(file, charge_limit_show, pde_data(node));
 }
 
-static ssize_t chihiro_limit_write(struct file *file, const char *buffer,
+static ssize_t charge_limit_write(struct file *file, const char *buffer,
 				   size_t count, loff_t *data)
 {
 	struct mtk_charger *info = pde_data(file_inode(file));
@@ -1443,7 +1500,7 @@ static ssize_t chihiro_limit_write(struct file *file, const char *buffer,
 		mtk_chg_set_bypass(info, true);
 		return count;
 	}
-	chihiro_bypass_energy_active = false;
+	chg_bypass_energy_active = false;
 	mtk_chg_set_bypass(info, false);
 	if (val == 1000000)
 		mtk_chg_apply_watt_limit(info, 8, true);
@@ -1456,12 +1513,12 @@ static ssize_t chihiro_limit_write(struct file *file, const char *buffer,
 	return count;
 }
 
-static const struct proc_ops chihiro_limit_fops = {
-	.proc_open = chihiro_limit_open,
+static const struct proc_ops charge_limit_fops = {
+	.proc_open = charge_limit_open,
 	.proc_read = seq_read,
 	.proc_lseek = seq_lseek,
 	.proc_release = single_release,
-	.proc_write = chihiro_limit_write,
+	.proc_write = charge_limit_write,
 };
 
 static int tran_limit_current_show(struct seq_file *m, void *data)
@@ -1493,7 +1550,7 @@ static ssize_t tran_limit_current_write(struct file *file, const char *buffer,
 		return -EINVAL;
 
 	if (val == 0)
-		mtk_chg_apply_watt_limit(info, 15, true);
+		mtk_chg_apply_watt_limit(info, 68, true);
 	else if (val <= 1600)
 		mtk_chg_apply_watt_limit(info, 8, true);
 	else if (val <= 3000)
@@ -2981,7 +3038,6 @@ static void mtk_chg_get_tchg(struct mtk_charger *info)
 	}
 }
 
-static bool mtk_is_charger_on(struct mtk_charger *info);
 bool factory_charging_enable = true;
 static void charger_check_status(struct mtk_charger *info)
 {
@@ -3064,15 +3120,15 @@ static void charger_check_status(struct mtk_charger *info)
 
 	if (info->cmd_discharging)
 		charging = false;
-	if (chihiro_bypass_energy < 100) {
-		if (uisoc >= chihiro_bypass_energy)
-			chihiro_bypass_energy_active = true;
-		else if (uisoc <= chihiro_bypass_energy - 2)
-			chihiro_bypass_energy_active = false;
-		if (chihiro_bypass_energy_active)
+	if (chg_bypass_energy < 100) {
+		if (uisoc >= chg_bypass_energy)
+			chg_bypass_energy_active = true;
+		else if (uisoc <= chg_bypass_energy - 2)
+			chg_bypass_energy_active = false;
+		if (chg_bypass_energy_active)
 			charging = false;
 	} else {
-		chihiro_bypass_energy_active = false;
+		chg_bypass_energy_active = false;
 	}
 	if (info->safety_timeout)
 		charging = false;
@@ -6313,13 +6369,13 @@ static int mtk_charger_setup_files(struct platform_device *pdev)
 		goto fail_procfs;
 	}
 
-	proc_create_data("chihiro_charge_limit", 0644, NULL,
-			 &chihiro_limit_fops, info);
+	proc_create_data("charge_limit", 0666, NULL,
+			 &charge_limit_fops, info);
 	{
 		struct proc_dir_entry *tran_dir = proc_mkdir("tran_chg_limit_current", NULL);
 
 		if (tran_dir)
-			proc_create_data("limit_current", 0644, tran_dir,
+			proc_create_data("limit_current", 0666, tran_dir,
 					 &tran_limit_current_fops, info);
 	}
 
@@ -6504,8 +6560,8 @@ static int psy_charger_get_property(struct power_supply *psy,
 			if (alg == NULL)
 				chr_err("get pe5 fail\n");
 			else {
-				ret = chg_alg_is_algo_ready(alg);
-				if (ret == ALG_RUNNING) {
+				ret = chg_alg_is_algo_running(alg);
+				if (ret > 0) {
 					val->intval = true;
 					break;
 				}
@@ -6515,8 +6571,8 @@ static int psy_charger_get_property(struct power_supply *psy,
 			if (alg == NULL)
 				chr_err("get pehv fail\n");
 			else {
-				ret = chg_alg_is_algo_ready(alg);
-				if (ret == ALG_RUNNING) {
+				ret = chg_alg_is_algo_running(alg);
+				if (ret > 0) {
 					val->intval = true;
 					break;
 				}

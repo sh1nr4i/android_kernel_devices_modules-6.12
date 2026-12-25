@@ -722,6 +722,9 @@ static int hl7138_enable_chg(struct charger_device *chg_dev, bool en)
 		ret = hl7138_set_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
 		if (ret < 0)
 			return ret;
+		/* Match stock hl7138.ko settle delay and status refresh before CHG_EN. */
+		usleep_range(12000, 15000);
+		__hl7138_update_status(chip);
 		hl7138_clr_bits(chip, HL7138_REG_CTRL2, HL7138_WDT_DIS_MASK);
 		hl7138_internal_voltage_protection(chip);
 		ret = hl7138_set_bits(chip, HL7138_REG_CTRL0, HL7138_CHG_EN_MASK);
@@ -865,7 +868,7 @@ static int hl7138_get_adc(struct charger_device *chg_dev, enum adc_channel chan,
 		ret = hl7138_set_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
 		if (ret < 0)
 			goto out;
-		usleep_range(25000, 30000);
+		usleep_range(40000, 42000);
 	}
 
 	mutex_lock(&chip->io_lock);

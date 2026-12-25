@@ -132,6 +132,9 @@ static bool support_fast_charging(struct mtk_charger *info)
 	bool qc_is_detect = false;
 	int qc_chg_type = 0;
 
+	if (!info->enable_hv_charging)
+		return false;
+
 	for (i = 0; i < MAX_ALG_NO; i++) {
 		alg = info->alg[i];
 		if (alg == NULL)
@@ -370,7 +373,8 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 	}
 
 #ifndef MTK_BASE
-	pdata->charging_current_limit = ((info->mmi.target_fcc < 0) ? 0 : info->mmi.target_fcc);
+	if (info->mmi.temp_zones)
+		pdata->charging_current_limit = ((info->mmi.target_fcc < 0) ? 0 : info->mmi.target_fcc);
 #endif
 
 	charger_dev_qc_is_detect(info->chg1_dev, &qc_is_detect);
@@ -392,10 +396,33 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 		}
 	}
 
-	if ((info->mmi.force_pmic_icl_ma > 0)
-		&& (pdata->input_current_limit > info->mmi.force_pmic_icl_ma * 1000)) {
-		pdata->input_current_limit = info->mmi.force_pmic_icl_ma * 1000;
-		chr_err("user space force pmic icl %d\n", pdata->input_current_limit);
+	if (info->mmi.force_pmic_icl_ma > 0) {
+		int forced_ua = info->mmi.force_pmic_icl_ma * 1000;
+
+		if (info->chr_type == POWER_SUPPLY_TYPE_USB_DCP &&
+		    !qc_is_detect &&
+		    !(info->enable_sw_jeita &&
+		      info->sw_jeita.sm == TEMP_T0_TO_T1) &&
+		    info->charge_watt_limit <= 15) {
+			/* Allow 15W mode to reach 3A (5V*3A) instead of DT 2A cap. */
+			pdata->input_current_limit = forced_ua;
+			if (info->charge_watt_limit <= 8)
+				pdata->charging_current_limit =
+					min(pdata->charging_current_limit,
+					    forced_ua);
+			else
+				pdata->charging_current_limit =
+					max(pdata->charging_current_limit,
+					    forced_ua);
+			chr_err("user space watt_limit=%dW pmic icl=%d ichg=%d\n",
+				info->charge_watt_limit,
+				pdata->input_current_limit,
+				pdata->charging_current_limit);
+		} else if (pdata->input_current_limit > forced_ua) {
+			pdata->input_current_limit = forced_ua;
+			chr_err("user space force pmic icl %d\n",
+				pdata->input_current_limit);
+		}
 	}
 
 	info->mmi.target_usb = pdata->input_current_limit;
@@ -856,20 +883,27 @@ static int do_algorithm(struct mtk_charger *info)
 	    pdata->charging_current_limit == 0)
 		charger_dev_enable(info->chg1_dev, false);
 	else {
-		alg = get_chg_alg_by_name("pe5p");
-		ret = chg_alg_is_algo_ready(alg);
-		alg = get_chg_alg_by_name("pe5");
-		ret2 = chg_alg_is_algo_ready(alg);
-		alg = get_chg_alg_by_name("hvbp");
-		ret3 = chg_alg_is_algo_ready(alg);
-		alg = get_chg_alg_by_name("pehv");
-		ret4 = chg_alg_is_algo_ready(alg);
-		if (!(ret == (int) ALG_READY || ret == (int) ALG_RUNNING) &&
-			!(ret2 == (int) ALG_READY || ret2 == (int) ALG_RUNNING) &&
-			!(ret3 == (int) ALG_READY || ret3 == (int) ALG_RUNNING) &&
-			!(ret4 == (int) ALG_READY || ret4 == (int) ALG_RUNNING) &&
-			!info->fcnt_schedule_chg)
-			charger_dev_enable(info->chg1_dev, true);
+		if (!info->enable_hv_charging ||
+		    info->chr_type == POWER_SUPPLY_TYPE_USB ||
+		    info->chr_type == POWER_SUPPLY_TYPE_USB_CDP) {
+			if (!info->fcnt_schedule_chg)
+				charger_dev_enable(info->chg1_dev, true);
+		} else {
+			alg = get_chg_alg_by_name("pe5p");
+			ret = chg_alg_is_algo_ready(alg);
+			alg = get_chg_alg_by_name("pe5");
+			ret2 = chg_alg_is_algo_ready(alg);
+			alg = get_chg_alg_by_name("hvbp");
+			ret3 = chg_alg_is_algo_ready(alg);
+			alg = get_chg_alg_by_name("pehv");
+			ret4 = chg_alg_is_algo_ready(alg);
+			if (!(ret == (int) ALG_READY || ret == (int) ALG_RUNNING) &&
+				!(ret2 == (int) ALG_READY || ret2 == (int) ALG_RUNNING) &&
+				!(ret3 == (int) ALG_READY || ret3 == (int) ALG_RUNNING) &&
+				!(ret4 == (int) ALG_READY || ret4 == (int) ALG_RUNNING) &&
+				!info->fcnt_schedule_chg)
+				charger_dev_enable(info->chg1_dev, true);
+		}
 	}
 
 	if (info->chg1_dev != NULL) {

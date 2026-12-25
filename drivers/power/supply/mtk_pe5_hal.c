@@ -198,7 +198,8 @@ int pe50_hal_authenticate_ta(struct chg_alg_device *alg,
 			continue;
 		ret = adapter_dev_authentication(hal->adapters[i], &_data);
 		if (ret < 0 || ret != MTK_ADAPTER_OK) {
-			PE50_DBG("authenticate fail(%d)\n", ret);
+			pr_info_ratelimited("[PE50]%s: %s authenticate fail(%d)\n",
+					    __func__, hal->support_ta[i], ret);
 			continue;
 		}
 		hal->adapter = hal->adapters[i];
