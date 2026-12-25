@@ -23,6 +23,7 @@
 #endif
 
 #define USB2_PORT 2
+#define PHY_MODE_BC11_SW_CLR 2
 
 enum mt_usb_vbus_id_state {
 	MUSB_ID_FLOAT = 1,
@@ -265,8 +266,8 @@ static int mt_usb_role_sx_set(struct usb_role_switch *sw, enum usb_role role)
 	bool id_event, vbus_event;
 	static bool first_init = true;
 
-	dev_info(dev, "role_sx_set role %d, latest_role: %d\n",
-		role, otg_sx->latest_role);
+	dev_info(dev, "role_sx_set role %d, latest_role: %d, sw_state: 0x%x\n",
+		 role, otg_sx->latest_role, otg_sx->sw_state);
 
 	/* Avoid transit from HOST -> DEV with NONE state */
 	if ((role == USB_ROLE_DEVICE && otg_sx->latest_role == USB_ROLE_HOST) ||
@@ -295,13 +296,30 @@ static int mt_usb_role_sx_set(struct usb_role_switch *sw, enum usb_role role)
 	}
 #endif
 
-	if (!!(otg_sx->sw_state & MUSB_VBUS_VALID) ^ vbus_event) {
+	if (!!(otg_sx->sw_state & MUSB_VBUS_VALID) ^ vbus_event ||
+	    (vbus_event && glue->mtk_musb && !glue->mtk_musb->power) ||
+	    (!vbus_event && glue->mtk_musb && !glue->mtk_musb->is_host &&
+	     glue->mtk_musb->power)) {
 		if (vbus_event) {
 			dev_info(dev, "%s: if vbus_event true\n", __func__);
+			/*
+			 * musb_init_controller() enables MUSB (power=1) without
+			 * calling musb_start() or setting PHY_MODE_USB_DEVICE.
+			 * Stop it first so do_connection_work() runs musb_start().
+			 */
+			if (glue->mtk_musb && !glue->mtk_musb->is_host &&
+			    glue->mtk_musb->power &&
+			    !(otg_sx->sw_state & MUSB_VBUS_VALID)) {
+				mt_usb_set_mailbox(otg_sx, MUSB_VBUS_OFF);
+				if (glue->mtk_musb->st_wq)
+					flush_workqueue(glue->mtk_musb->st_wq);
+			}
 			/* phy_set_mode(glue->phy, PHY_MODE_USB_DEVICE); */
 			/* PHY mode will be set in do_connection_work */
 			set_usb_phy_clear();
 			phy_power_on(glue->phy);
+			phy_set_mode_ext(glue->phy, PHY_MODE_USB_DEVICE,
+					 PHY_MODE_BC11_SW_CLR);
 			mt_usb_set_mailbox(otg_sx, MUSB_VBUS_VALID);
 		} else {
 			mt_usb_set_mailbox(otg_sx, MUSB_VBUS_OFF);
@@ -342,12 +360,15 @@ static int mt_usb_role_sx_set(struct usb_role_switch *sw, enum usb_role role)
 static enum usb_role mt_usb_role_sx_get(struct usb_role_switch *sw)
 {
 	struct mt_usb_glue *glue = usb_role_switch_get_drvdata(sw);
+	struct otg_switch_mtk *otg_sx = &glue->otg_sx;
 	struct musb *musb = glue->mtk_musb;
-	enum usb_role role;
 
-	role = musb->is_host ? USB_ROLE_HOST : USB_ROLE_DEVICE;
-
-	return role;
+	if (musb->is_host)
+		return USB_ROLE_HOST;
+	if (otg_sx->role_sw_used && otg_sx->latest_role == USB_ROLE_NONE &&
+	    !musb->power)
+		return USB_ROLE_NONE;
+	return USB_ROLE_DEVICE;
 }
 
 static int mt_usb_role_sw_register(struct otg_switch_mtk *otg_sx)
@@ -455,9 +476,8 @@ int mt_usb_otg_switch_init(struct mt_usb_glue *glue)
 	INIT_WORK(&otg_sx->id_work, mt_usb_id_work);
 	INIT_WORK(&otg_sx->vbus_work, mt_usb_vbus_work);
 
-	/* default as host, update state */
-	otg_sx->sw_state = mtk_musb->is_host ?
-				MUSB_ID_GROUND : MUSB_VBUS_VALID;
+	/* Start neutral in DRD mode so the first role_sx_set(DEVICE) always runs. */
+	otg_sx->sw_state = mtk_musb->is_host ? MUSB_ID_GROUND : 0;
 
 	/* initial operation mode */
 	otg_sx->op_mode = MUSB_DR_OPERATION_NORMAL;
@@ -493,15 +513,6 @@ int mt_usb_otg_switch_init(struct mt_usb_glue *glue)
 #endif
 	else if (otg_sx->role_sw_used) {
 		ret = mt_usb_role_sw_register(otg_sx);
-		if (!ret) {
-			/* Power on USB2 PHY and default to peripheral/device mode
-			 * so Recovery ADB enumerates immediately even before TCPC/extcon.
-			 */
-			set_usb_phy_clear();
-			phy_power_on(glue->phy);
-			otg_sx->latest_role = USB_ROLE_DEVICE;
-			mt_usb_set_mailbox(otg_sx, MUSB_VBUS_VALID);
-		}
 	}
 	else
 		ret = mt_usb_extcon_register(otg_sx);

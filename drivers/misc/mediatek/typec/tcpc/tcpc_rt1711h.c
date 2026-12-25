@@ -1423,9 +1423,10 @@ static void rt1711_shutdown(struct i2c_client *client)
 	struct rt1711_chip *chip = i2c_get_clientdata(client);
 
 	disable_irq(chip->irq);
-	chip->is_deinit = true;
 	cancel_delayed_work_sync(&chip->vbus80_reenable_work);
+	/* Allow rt1711_tcpc_deinit() to send TYPEC_CC_OPEN and SWRESET. */
 	tcpm_shutdown(chip->tcpc);
+	chip->is_deinit = true;
 }
 
 #if IS_ENABLED(CONFIG_PM_SLEEP)

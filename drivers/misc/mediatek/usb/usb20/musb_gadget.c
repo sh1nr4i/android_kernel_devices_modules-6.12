@@ -2371,7 +2371,15 @@ static int musb_gadget_pullup(struct usb_gadget *gadget, int is_on)
 		musb_pullup(musb, is_on, usb_in);
 	}
 
-	if (!musb->is_ready && is_on) {
+	/*
+	 * On configfs UDC unbind/rebind (Android UsbGadget HAL / adbd),
+	 * stop_activity() clears softconnect and calls musb_stop(), leaving
+	 * musb->power=0 while musb->is_ready stays true. Re-trigger
+	 * mt_usb_reconnect() if VBUS is still connected so MUSB powers back on
+	 * and asserts SOFTCONN.
+	 */
+	if (is_on && (!musb->is_ready ||
+		      (!musb->is_host && !musb->power && musb->usb_connected))) {
 		musb->is_ready = true;
 		/* direct issue connection work if usb is forced on */
 		if (musb_force_on) {
@@ -2877,6 +2885,14 @@ void musb_g_reset(struct musb *musb)
 	musb->intrtxe = 0x1;
 	musb_writew(mbase, MUSB_INTRTXE, musb->intrtxe);
 
+	/*
+	 * Clear stale latched bus-idle SUSPEND/RESUME/DISCONNECT bits before
+	 * unmasking them; otherwise a SUSPEND latched before host bus reset
+	 * fires immediately after RESET and clears musb->is_active, stalling
+	 * the first GET_DESCRIPTOR(64) with -EINVAL (host error -32).
+	 */
+	musb_writeb(mbase, MUSB_INTRUSB,
+		    MUSB_INTR_SUSPEND | MUSB_INTR_RESUME | MUSB_INTR_DISCONNECT);
 	musb_writeb(mbase, MUSB_INTRUSBE,
 					MUSB_INTR_SUSPEND
 					| MUSB_INTR_RESUME
