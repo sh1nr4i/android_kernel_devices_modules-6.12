@@ -513,6 +513,10 @@ static int tran_fp_spi_xfer(struct tran_fp_data *fp, const u8 *tx, u8 *rx,
 		.len = len,
 		.bits_per_word = 8,
 		.speed_hz = speed_hz,
+		.delay = {
+			.value = 5,
+			.unit = SPI_DELAY_UNIT_USECS,
+		},
 	};
 	struct spi_message m;
 
@@ -556,8 +560,8 @@ static bool tran_probe_chipone(struct tran_fp_data *fp)
 			continue;
 		}
 
-		pr_info("chipone probe chipid: ICNT%02x%02x (try=%d)\n",
-			rx[1], rx[2], tries);
+		pr_info("chipone probe chipid: ICNT%02x%02x rx=%*ph (try=%d)\n",
+			rx[1], rx[2], 7, rx, tries);
 
 		if (rx[1] >= 0x71 && rx[1] <= 0x73) {
 			snprintf(fp->chip_name, sizeof(fp->chip_name),

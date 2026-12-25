@@ -35,6 +35,8 @@
 #include <linux/jiffies.h>
 #include <linux/types.h>
 #include <linux/kstrtox.h>
+#include <linux/proc_fs.h>
+#include <linux/uaccess.h>
 
 #include "mtk_disp_notify.h"
 
@@ -826,19 +828,215 @@ static void fts_input_report_b(struct fts_ts_data *ts)
 	mutex_unlock(&ts->report_mutex);
 }
 
+static DEFINE_MUTEX(fts_gesture_proc_lock);
+static struct proc_dir_entry *fts_proc_gesture_func;
+static struct proc_dir_entry *fts_proc_gesture_state;
+static u8 fts_gesturedouble_en;
+static u8 fts_gesturechar_en;
+static u8 fts_gesturemusic_en;
+static u8 fts_gestureclick_en;
+static u8 fts_gestures_flag[32];
+static int fts_gesture_enabled;
+static u8 fts_last_gesture_code;
+
+static void fts_gesture_sync_enable(void)
+{
+	fts_gesture_enabled =
+		((fts_gesturechar_en | fts_gesturedouble_en) & 1) |
+		(fts_gesturemusic_en & 1) | (fts_gestureclick_en & 1);
+	if (g_fts_data)
+		g_fts_data->gesture_support = (fts_gesture_enabled != 0);
+}
+
+static u8 fts_gesture_id_translate(u8 raw_id)
+{
+	/* Exact stock X678B ft3681_common.ko GestureIdTranslate (.rodata+0xb1d0) */
+	switch (raw_id) {
+	case 0x20: return 0xbb; /* left */
+	case 0x21: return 0xaa; /* right */
+	case 0x22: return 0xba; /* up */
+	case 0x23: return 0xab; /* down */
+	case 0x24: return 0xcc; /* double tap */
+	case 0x25: return 0xbe; /* single tap */
+	case 0x30: return 0x6f; /* 'o' */
+	case 0x31: return 0x77; /* 'w' */
+	case 0x32: return 0x6d; /* 'm' */
+	case 0x33: return 0x65; /* 'e' */
+	case 0x34: return 0x63; /* 'c' */
+	case 0x46: return 0x73; /* 's' */
+	case 0x54: return 0x76; /* 'v' */
+	case 0x65: return 0x7a; /* 'z' */
+	default:   return 0xff;
+	}
+}
+
+static ssize_t fts_gesture_func_read(struct file *file, char __user *buf,
+				     size_t count, loff_t *ppos)
+{
+	char out[8];
+	int len;
+
+	if (*ppos > 0)
+		return 0;
+	mutex_lock(&fts_gesture_proc_lock);
+	len = scnprintf(out, sizeof(out), "%c\n",
+			fts_last_gesture_code == 0xcc ? 'f' :
+			(fts_last_gesture_code ? fts_last_gesture_code : 0));
+	mutex_unlock(&fts_gesture_proc_lock);
+	if (len > count)
+		len = count;
+	if (copy_to_user(buf, out, len))
+		return -EFAULT;
+	*ppos += len;
+	return len;
+}
+
+static ssize_t fts_gesture_func_write(struct file *file, const char __user *buf,
+				      size_t count, loff_t *ppos)
+{
+	char cmd[4] = { '0', '0', '0', '\0' };
+	size_t n = min_t(size_t, count, 3);
+	unsigned long val;
+
+	if (n < 3)
+		return count;
+	if (copy_from_user(cmd, buf, 3))
+		return -EFAULT;
+
+	mutex_lock(&fts_gesture_proc_lock);
+	if (cmd[1] == 'l') {
+		if (cmd[2] == '1')
+			fts_gesturechar_en = 1;
+		else if (cmd[2] == '2')
+			fts_gesturechar_en = 0;
+	} else if (cmd[1] == 'p') {
+		if (cmd[2] == '1')
+			fts_gestureclick_en = 1;
+		else if (cmd[2] == '2')
+			fts_gestureclick_en = 0;
+	} else if (cmd[1] == '0' &&
+		   cmd[0] >= 'A' && cmd[0] <= 'z' &&
+		   (cmd[2] == '1' || cmd[2] == '2')) {
+		val = (unsigned char)cmd[0];
+		if (cmd[2] == '1')
+			fts_gestures_flag[val >> 3] |= BIT(val & 7);
+		else
+			fts_gestures_flag[val >> 3] &= ~BIT(val & 7);
+	} else if (cmd[1] >= 'a' && cmd[1] <= 'c' &&
+		   cmd[0] >= 'A' && cmd[0] <= 'z' &&
+		   (cmd[2] == '1' || cmd[2] == '2')) {
+		char hexbuf[3] = { cmd[0], cmd[1], '\0' };
+
+		if (kstrtoul(hexbuf, 16, &val) == 0 && val < 256) {
+			if (cmd[2] == '1') {
+				if (val == 0xcc)
+					fts_gesturedouble_en = 1;
+				else if (val == 0xaa || val == 0xab ||
+					 val == 0xba || val == 0xbb)
+					fts_gesturemusic_en = 1;
+				fts_gestures_flag[val >> 3] |= BIT(val & 7);
+			} else {
+				if (val == 0xcc)
+					fts_gesturedouble_en = 0;
+				else if (val == 0xaa || val == 0xab ||
+					 val == 0xba || val == 0xbb)
+					fts_gesturemusic_en = 0;
+				fts_gestures_flag[val >> 3] &= ~BIT(val & 7);
+			}
+		}
+	}
+	fts_gesture_sync_enable();
+	mutex_unlock(&fts_gesture_proc_lock);
+
+	FTS_INFO("gesture_function cmd=%.3s dbl=%u char=%u music=%u click=%u en=%d",
+		 cmd, fts_gesturedouble_en, fts_gesturechar_en,
+		 fts_gesturemusic_en, fts_gestureclick_en, fts_gesture_enabled);
+	return count;
+}
+
+static const struct proc_ops fts_gesture_func_ops = {
+	.proc_read = fts_gesture_func_read,
+	.proc_write = fts_gesture_func_write,
+};
+
+static ssize_t fts_gesture_state_read(struct file *file, char __user *buf,
+				      size_t count, loff_t *ppos)
+{
+	char out[128];
+	int len;
+
+	if (*ppos > 0)
+		return 0;
+	mutex_lock(&fts_gesture_proc_lock);
+	len = scnprintf(out, sizeof(out),
+			"cc : %u\nal : %u\nmusic : %u\nclick : %u\nen : %d\n",
+			fts_gesturedouble_en, fts_gesturechar_en,
+			fts_gesturemusic_en, fts_gestureclick_en,
+			fts_gesture_enabled);
+	mutex_unlock(&fts_gesture_proc_lock);
+	if (len > count)
+		len = count;
+	if (copy_to_user(buf, out, len))
+		return -EFAULT;
+	*ppos += len;
+	return len;
+}
+
+static const struct proc_ops fts_gesture_state_ops = {
+	.proc_read = fts_gesture_state_read,
+};
+
+static void fts_gesture_proc_init(void)
+{
+	if (!fts_proc_gesture_func)
+		fts_proc_gesture_func = proc_create("gesture_function", 0666,
+						    NULL, &fts_gesture_func_ops);
+	if (!fts_proc_gesture_state)
+		fts_proc_gesture_state = proc_create("gesture_state", 0666,
+						     NULL, &fts_gesture_state_ops);
+	FTS_INFO("gesture proc init func=%d state=%d",
+		 !!fts_proc_gesture_func, !!fts_proc_gesture_state);
+}
+
+static void fts_gesture_proc_deinit(void)
+{
+	if (fts_proc_gesture_state) {
+		proc_remove(fts_proc_gesture_state);
+		fts_proc_gesture_state = NULL;
+	}
+	if (fts_proc_gesture_func) {
+		proc_remove(fts_proc_gesture_func);
+		fts_proc_gesture_func = NULL;
+	}
+}
+
 static void fts_gesture_readdata(struct fts_ts_data *ts)
 {
 	u8 cmd = FTS_REG_GESTURE_OUTPUT_ADDRESS;
-	u8 buf[8] = { 0 };
+	u8 buf[26] = { 0 };
+	u8 code;
 
 	if (fts_i2c_read(ts, &cmd, 1, buf, sizeof(buf)) < 0)
 		return;
 
-	FTS_INFO("gesture id=0x%02x point_num=%u", buf[0], buf[1]);
-	if (buf[0] != 0x00 && buf[0] != 0xFF) {
-		input_report_key(ts->input_dev, KEY_POWER, 1);
+	code = fts_gesture_id_translate(buf[0]);
+	FTS_INFO("gesture raw=0x%02x point_num=%u code=0x%02x",
+		 buf[0], buf[1], code);
+	if (code == 0xbe && fts_gestureclick_en) {
+		input_report_key(ts->input_dev, KEY_F20, 1);
 		input_sync(ts->input_dev);
-		input_report_key(ts->input_dev, KEY_POWER, 0);
+		input_report_key(ts->input_dev, KEY_F20, 0);
+		input_sync(ts->input_dev);
+		return;
+	}
+	if (code != 0xff &&
+	    (fts_gestures_flag[code >> 3] & BIT(code & 7)) &&
+	    (!(code >= 'a' && code <= 'z') || fts_gesturechar_en)) {
+		fts_last_gesture_code = code;
+		/* Matches stock GestureHandle + mtk-tpd.kl: key 183 WAKEUP */
+		input_report_key(ts->input_dev, KEY_F13, 1);
+		input_sync(ts->input_dev);
+		input_report_key(ts->input_dev, KEY_F13, 0);
 		input_sync(ts->input_dev);
 	}
 }
@@ -975,9 +1173,25 @@ static int fts_ts_suspend(struct fts_ts_data *ts)
 
 	FTS_INFO("suspend enter (gesture=%d)", ts->gesture_support);
 	if (ts->gesture_support) {
-		fts_write_reg(ts, FTS_REG_GESTURE_EN, 1);
+		u8 state = 0;
+		int i;
+
 		if (ts->irq_requested)
 			enable_irq_wake(ts->irq);
+		for (i = 0; i < 5; i++) {
+			fts_write_reg(ts, 0xD1, 0xFF);
+			fts_write_reg(ts, 0xD2, 0xFF);
+			fts_write_reg(ts, 0xD5, 0xFF);
+			fts_write_reg(ts, 0xD6, 0xFF);
+			fts_write_reg(ts, 0xD7, 0xFF);
+			fts_write_reg(ts, 0xD8, 0xFF);
+			fts_write_reg(ts, FTS_REG_GESTURE_EN, 1);
+			msleep(1);
+			if (fts_read_reg(ts, FTS_REG_GESTURE_EN, &state) == 0 &&
+			    state == 1)
+				break;
+		}
+		FTS_INFO("gesture suspend state=%u (tries=%d)", state, i);
 	} else {
 		fts_irq_disable(ts);
 		fts_write_reg(ts, FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP);
@@ -997,9 +1211,19 @@ static int fts_ts_resume(struct fts_ts_data *ts)
 	fts_release_all_finger(ts);
 
 	if (ts->gesture_support) {
+		u8 state = 0xFF;
+		int i;
+
 		if (ts->irq_requested)
 			disable_irq_wake(ts->irq);
-		fts_write_reg(ts, FTS_REG_GESTURE_EN, 0);
+		for (i = 0; i < 5; i++) {
+			fts_write_reg(ts, FTS_REG_GESTURE_EN, 0);
+			msleep(1);
+			if (fts_read_reg(ts, FTS_REG_GESTURE_EN, &state) == 0 &&
+			    state == 0)
+				break;
+		}
+		FTS_INFO("gesture resume state=%u (tries=%d)", state, i);
 	} else {
 		fts_reset_proc(ts, 200);
 		fts_irq_enable(ts);
@@ -1324,6 +1548,8 @@ static int fts_input_init(struct fts_ts_data *ts)
 	__set_bit(BTN_TOUCH, input_dev->keybit);
 	__set_bit(INPUT_PROP_DIRECT, input_dev->propbit);
 	input_set_capability(input_dev, EV_KEY, KEY_POWER);
+	input_set_capability(input_dev, EV_KEY, KEY_F13); /* 183 = 0xb7 WAKEUP */
+	input_set_capability(input_dev, EV_KEY, KEY_F20); /* 190 = 0xbe single tap */
 
 	if (pdata->have_key) {
 		for (i = 0; i < (int)pdata->key_number; i++)
@@ -1463,6 +1689,7 @@ static int fts_ts_probe(struct i2c_client *client)
 		ts->psy_notif_registered = true;
 
 	device_init_wakeup(ts->dev, true);
+	fts_gesture_proc_init();
 	FTS_INFO("Touch Screen(I2C BUS) driver probe successfully (coords %u..%u x %u..%u, high_res=%u)",
 		 ts->pdata.x_min, ts->pdata.x_max,
 		 ts->pdata.y_min, ts->pdata.y_max, ts->pdata.high_res);
@@ -1494,6 +1721,7 @@ static void fts_ts_remove(struct i2c_client *client)
 	if (!ts)
 		return;
 
+	fts_gesture_proc_deinit();
 	device_init_wakeup(ts->dev, false);
 
 	if (ts->psy_notif_registered)

@@ -32,11 +32,12 @@
 #include <linux/wait.h>
 
 #define NFC_I2C_DRV_NAME	"pn544"
-#define NFC_DEV_NAME		"pn544"
+#define NFC_DEV_NAME		"pn553"
 #define MAX_BUFFER_SIZE		512
 
 #define PN544_MAGIC		0xE9
 #define PN544_SET_PWR		_IOW(PN544_MAGIC, 0x01, unsigned int)
+#define PN544_GET_IRQ		_IOR(PN544_MAGIC, 0x03, unsigned int)
 
 struct nfc_dev {
 	struct i2c_client *client;
@@ -230,6 +231,8 @@ static long nfc_dev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 			return -EINVAL;
 		}
 		return 0;
+	case PN544_GET_IRQ:
+		return nfc_get_irq_val(nfc);
 	default:
 		return -ENOTTY;
 	}
