@@ -49,6 +49,10 @@ static int reboot_mode_notify(struct notifier_block *this,
 	magic = get_reboot_mode_magic(reboot, cmd);
 	if (magic)
 		reboot->write(reboot, magic);
+	else if (!cmd || !strcmp(cmd, "normal") ||
+		 !strcmp(cmd, "userrequested") || !strcmp(cmd, "shell"))
+		/* Clear stale mode bits (e.g. recovery/bootloader) when DT omits mode-normal. */
+		reboot->write(reboot, 0);
 
 	return NOTIFY_DONE;
 }
