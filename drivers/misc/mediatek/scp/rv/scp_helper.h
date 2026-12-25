@@ -431,20 +431,32 @@ static inline uint64_t scp_do_get_region_info(uint64_t idx)
 static inline uint64_t scp_lpm_req_dram(void)
 {
 	struct arm_smccc_res res;
+	static bool unsupported;
+
+	if (unsupported)
+		return 0;
 
 	arm_smccc_smc(MTK_SIP_TINYSYS_SCP_CONTROL,
 			MTK_TINYSYS_SCP_KERNEL_OP_DRAM_REQ,
 			0, 0, 0, 0, 0, 0, &res);
+	if ((int64_t)res.a0 < 0 && (int64_t)res.a0 >= -4095)
+		unsupported = true;
 	return res.a0;
 }
 
 static inline uint64_t scp_lpm_rel_dram(void)
 {
 	struct arm_smccc_res res;
+	static bool unsupported;
+
+	if (unsupported)
+		return 0;
 
 	arm_smccc_smc(MTK_SIP_TINYSYS_SCP_CONTROL,
 			MTK_TINYSYS_SCP_KERNEL_OP_DRAM_REL,
 			0, 0, 0, 0, 0, 0, &res);
+	if ((int64_t)res.a0 < 0 && (int64_t)res.a0 >= -4095)
+		unsupported = true;
 	return res.a0;
 }
 #endif

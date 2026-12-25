@@ -543,8 +543,8 @@ static int rt5133_validate_vendor_info(struct rt5133_priv *priv)
 			break;
 		}
 	}
-	if (IS_ERR(priv->cdata)) {
-		dev_err(priv->dev, "Failed to find regualtor match version\n");
+	if (!priv->cdata) {
+		dev_err(priv->dev, "Failed to find regulator match version (chip_info=0x%x)\n", val);
 		return -ENODEV;
 	}
 
@@ -571,6 +571,8 @@ static int rt5133_probe(struct i2c_client *i2c)
 		dev_err(&i2c->dev, "Failed to request HWEN gpio\n");
 		return PTR_ERR(priv->enable_gpio);
 	}
+	if (priv->enable_gpio)
+		usleep_range(5000, 6000);
 
 	priv->regmap = devm_regmap_init(&i2c->dev, &rt5133_regmap_bus, priv,
 					&rt5133_regmap_config);
@@ -632,8 +634,10 @@ static int rt5133_probe(struct i2c_client *i2c)
 	priv->gc.direction_output = rt5133_gpio_direction_output;
 
 	ret = devm_gpiochip_add_data(&i2c->dev, &priv->gc, priv);
-	if (ret)
+	if (ret) {
+		dev_err(&i2c->dev, "Failed to add gpiochip [%d]\n", ret);
 		return ret;
+	}
 
 	ret = rt5133_enable_interrupts(i2c->irq, priv);
 	if (ret) {

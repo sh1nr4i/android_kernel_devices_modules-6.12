@@ -402,7 +402,7 @@ int _backlight_changed_event(struct notifier_block *nb, unsigned long event,
 
 	ret = scrn_genl_send_to_user((void *)&SCRN_Status, sizeof(struct _SCRN_THRM_PACKAGE));
 	if (ret)
-		pr_info("Failed to send screen status");
+		pr_info_ratelimited("Failed to send screen status\n");
 	else
 		scrn_status_changed = 0;
 	mutex_unlock(&scrn_changed_lock);

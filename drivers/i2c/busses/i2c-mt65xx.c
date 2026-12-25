@@ -2313,18 +2313,22 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 		intr_stata = mtk_i2c_read(i2c, OFFSET_INTR_STAT);
 		intr_mask = mtk_i2c_read(i2c, OFFSET_INTR_MASK);
 		mtk_i2c_write(i2c, 0, OFFSET_INTR_MASK);
+		dev_info(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
+		mtk_i2c_dump_reg(i2c);
+#ifndef CONFIG_FPGA_EARLY_PORTING
+		mtk_i2c_gpio_dump(i2c);
+#endif
 		if (i2c->ch_offset_i2c != 0) {
 			mtk_i2c_write_shadow(i2c, I2C_FSM_RST | I2C_SOFT_RST, OFFSET_SOFTRESET);
 			udelay(50);
 			intr_stat_reg_chn = mtk_i2c_read_shadow(i2c, OFFSET_INTR_STAT);
 			if (intr_stat_reg_chn & I2C_CONFERR)
 				mtk_i2c_write_shadow(i2c, I2C_CONFERR, OFFSET_INTR_STAT);
+		} else {
+			mtk_i2c_write(i2c, I2C_FSM_RST | I2C_SOFT_RST, OFFSET_SOFTRESET);
+			udelay(50);
+			mtk_i2c_write(i2c, I2C_CHN_CLR_FLAG, OFFSET_SOFTRESET);
 		}
-		dev_info(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
-		mtk_i2c_dump_reg(i2c);
-#ifndef CONFIG_FPGA_EARLY_PORTING
-		mtk_i2c_gpio_dump(i2c);
-#endif
 		if (i2c->ch_offset_i2c) {
 			mtk_i2c_write(i2c, I2C_FIFO_ADDR_CLR_MCH | I2C_FIFO_ADDR_CLR,
 						OFFSET_FIFO_ADDR_CLR);

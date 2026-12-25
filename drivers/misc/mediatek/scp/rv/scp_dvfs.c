@@ -333,13 +333,24 @@ int scp_resource_req(unsigned int req_type)
 static int scp_set_scp2spm_vol(unsigned int spm_opp)
 {
 	struct arm_smccc_res res;
+	static bool unsupported;
+
+	if (unsupported)
+		return 0;
 
 	arm_smccc_smc(MTK_SIP_SCP_DVFS_CONTROL, SCP2SPM_VOL_SET,
 		spm_opp, 0, 0, 0, 0, 0, &res);
 
-	if (res.a0)
+	if (res.a0) {
+		if ((int64_t)res.a0 < 0 && (int64_t)res.a0 >= -4095) {
+			pr_notice("[%s] SMC unsupported (%ld), skipping future calls\n",
+				__func__, (long)res.a0);
+			unsupported = true;
+			return 0;
+		}
 		pr_notice("[%s] smc call failed with error: %lu\n",
 		__func__, res.a0);
+	}
 	return res.a0;
 }
 

@@ -541,13 +541,13 @@ static unsigned int scp_crash_dump(enum scp_core_id id)
 			uint32_t *out = (uint32_t *)get_MDUMP_addr(MDUMP_TBUF);
 			int i;
 
-			for (i = 0; i < 32; i++) {
+			for (i = 28; i < 32; i++) {
 				pr_notice("[SCP] C0:H0:%02d:0x%08x::0x%08x\n",
 					i, *(out + i * 2), *(out + i * 2 + 1));
 			}
 
 
-			for (i = 0; i < 32; i++) {
+			for (i = 28; i < 32; i++) {
 				pr_notice("[SCP] C0:H1:%02d:0x%08x::0x%08x\n",
 					i, *(out + 64 + i * 2), *(out + 64 + i * 2 + 1));
 			}
