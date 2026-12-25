@@ -299,6 +299,14 @@ static int dpmaif_handle_skb_data(struct dpmaif_tx_queue *txq, struct ccmni_tx_p
 		CCCI_ERROR_LOG(0, TAG, "[%s] error: drb_qinfo is null!\n", __func__);
 		return -ENODEV;
 	}
+	/*
+	 * Stock X678B MD1 dpcopro (lhif_dev_data.c:1675) asserts on multi-DRB
+	 * (c_bit=1) nonlinear TX packets over SMEM; linearize to a single PD.
+	 */
+	if (skb_is_nonlinear(tx_info->skb) && skb_linearize(tx_info->skb)) {
+		dev_kfree_skb_any(tx_info->skb);
+		return 0;
+	}
 	info = skb_shinfo(tx_info->skb);
 
 	if (info->frag_list != NULL)

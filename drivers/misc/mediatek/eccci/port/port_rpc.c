@@ -366,6 +366,9 @@ void get_dtsi_eint_node(void)
 		}
 		node = of_find_node_by_name(NULL,
 			eint_node_prop.name[i].node_name);
+		if (!node && eint_node_prop.map_name_for_md[i].node_name)
+			node = of_find_node_by_name(NULL,
+				eint_node_prop.map_name_for_md[i].node_name);
 		if (node != NULL) {
 			eint_node_prop.ExistFlag |= (1U << i);
 			get_eint_attr_val(node, i);

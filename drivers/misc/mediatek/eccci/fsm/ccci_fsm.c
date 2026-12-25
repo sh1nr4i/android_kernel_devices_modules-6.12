@@ -975,9 +975,11 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 			CCCI_FEATURE_MUST_SUPPORT &&
 		    md_feature_ap.feature_set[i].support_mask <
 			CCCI_FEATURE_MUST_SUPPORT) {
-			CCCI_BOOTUP_LOG(0, FSM,
-				"feature %u not support for AP\n",
-				rt_feature.feature_id);
+			CCCI_ERROR_LOG(0, FSM,
+				"feature %u not support for AP (md=%u ap=%u)\n",
+				rt_feature.feature_id,
+				md_feature->feature_set[i].support_mask,
+				md_feature_ap.feature_set[i].support_mask);
 			return -1;
 		}
 
@@ -1508,6 +1510,8 @@ static int ccci_md_epon_set(void)
 	return ret;
 }
 
+static bool ccci_ccif_clk_smc_ok = true;
+
 static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_command *cmd)
 {
@@ -1530,10 +1534,14 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	ctl->curr_state = CCCI_FSM_STARTING;
 	atomic_set(&md_ee_occurred, 0);
 	__pm_stay_awake(ctl->wakelock);
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_REQUEST,
-		0, 0, 0, 0, 0, 0, &res);
-	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_REQUEST] res = 0x%lX\n",
-		__func__, res.a0);
+	if (ccci_ccif_clk_smc_ok) {
+		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_REQUEST,
+			0, 0, 0, 0, 0, 0, &res);
+		CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_REQUEST] res = 0x%lX\n",
+			__func__, res.a0);
+		if ((long)res.a0 < 0 && (long)res.a0 >= -4095)
+			ccci_ccif_clk_smc_ok = false;
+	}
 
 
 	/* 2. poll for critical users exit */
@@ -1634,10 +1642,12 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	}
 	if (needforcestop) {
 		fsm_finish_command(ctl, cmd, -1);
-		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-			0, 0, 0, 0, 0, 0, &res);
-		CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-			__func__, res.a0);
+		if (ccci_ccif_clk_smc_ok) {
+			arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
+				0, 0, 0, 0, 0, 0, &res);
+			CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
+				__func__, res.a0);
+		}
 		return;
 	}
 	/* 4. check result, finish command */
@@ -1648,10 +1658,12 @@ fail:
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS1_TIMEOUT);
 	fsm_finish_command(ctl, cmd, -1);
 	__pm_relax(ctl->wakelock);
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-		0, 0, 0, 0, 0, 0, &res);
-	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-		__func__, res.a0);
+	if (ccci_ccif_clk_smc_ok) {
+		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
+			0, 0, 0, 0, 0, 0, &res);
+		CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
+			__func__, res.a0);
+	}
 	return;
 
 fail_ee:
@@ -1660,10 +1672,12 @@ fail_ee:
 	 */
 	fsm_finish_command(ctl, cmd, -1);
 	__pm_relax(ctl->wakelock);
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-		0, 0, 0, 0, 0, 0, &res);
-	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-		__func__, res.a0);
+	if (ccci_ccif_clk_smc_ok) {
+		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
+			0, 0, 0, 0, 0, 0, &res);
+		CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
+			__func__, res.a0);
+	}
 	return;
 
 success:
@@ -1672,10 +1686,12 @@ success:
 	ccci_md_post_start();
 	fsm_finish_command(ctl, cmd, 1);
 	__pm_relax(ctl->wakelock);
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-		0, 0, 0, 0, 0, 0, &res);
-	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-		__func__, res.a0);
+	if (ccci_ccif_clk_smc_ok) {
+		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
+			0, 0, 0, 0, 0, 0, &res);
+		CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
+			__func__, res.a0);
+	}
 	__pm_wakeup_event(ctl->wakelock, jiffies_to_msecs(10 * HZ));
 }
 
