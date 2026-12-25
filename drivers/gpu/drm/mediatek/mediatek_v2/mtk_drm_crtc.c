@@ -6255,6 +6255,32 @@ static void _mtk_crtc_lye_addon_module_connect(
 			tgt_comp[1] = dual_pipe_comp_mapping(mtk_get_mmsys_id(crtc), tgt_comp[0]);
 		addon_config.addon_rsz_config.rsz_src_roi = state->rsz_src_roi;
 		addon_config.addon_rsz_config.rsz_dst_roi = state->rsz_dst_roi;
+		if (!addon_config.addon_rsz_config.rsz_src_roi.width ||
+		    !addon_config.addon_rsz_config.rsz_src_roi.height ||
+		    !addon_config.addon_rsz_config.rsz_dst_roi.width ||
+		    !addon_config.addon_rsz_config.rsz_dst_roi.height) {
+			struct mtk_ddp_comp *out_comp =
+				mtk_ddp_comp_request_output(mtk_crtc);
+			struct mtk_rect rsz_roi = {
+				0, 0,
+				crtc->state->adjusted_mode.hdisplay,
+				crtc->state->adjusted_mode.vdisplay
+			};
+
+			if (out_comp && drm_crtc_index(crtc) == 0) {
+				int vw = mtk_ddp_comp_io_cmd(out_comp, NULL,
+					DSI_GET_VIRTUAL_WIDTH, NULL);
+				int vh = mtk_ddp_comp_io_cmd(out_comp, NULL,
+					DSI_GET_VIRTUAL_HEIGH, NULL);
+
+				if (vw > 1 && vh > 1) {
+					rsz_roi.width = vw;
+					rsz_roi.height = vh;
+				}
+			}
+			addon_config.addon_rsz_config.rsz_src_roi = rsz_roi;
+			addon_config.addon_rsz_config.rsz_dst_roi = rsz_roi;
+		}
 		addon_config.addon_rsz_config.lc_tgt_layer = lye_state->lc_tgt_layer;
 
 		//for exdma
@@ -16683,6 +16709,39 @@ void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 	if (priv->data->mmsys_id == MMSYS_MT6993)
 		mtk_dbgtp_update(priv);
 
+	if (index == 0 && mtk_crtc->enabled) {
+		static bool recovery_panel_reinited;
+
+		if (!recovery_panel_reinited) {
+			struct device_node *chosen = of_find_node_by_path("/chosen");
+			int atag_len = 0;
+			const u32 *atag = chosen ?
+				of_get_property(chosen, "atag,boot", &atag_len) : NULL;
+			bool is_recovery = atag &&
+				atag_len >= (int)(3 * sizeof(u32)) && atag[2] == 2;
+
+			if (chosen)
+				of_node_put(chosen);
+			recovery_panel_reinited = true;
+			if (is_recovery && output_comp) {
+				DDPMSG("crtc0 recovery boot: forcing one-shot panel re-init\n");
+				mtk_disp_esd_check_switch(crtc, false);
+				mtk_ddp_comp_io_cmd(output_comp, NULL,
+						    CONNECTOR_PANEL_DISABLE, NULL);
+				mtk_drm_crtc_disable(crtc, true);
+				mtk_crtc_disable_plane_setting(mtk_crtc);
+				atomic_set(&mtk_crtc->already_config, 0);
+				mtk_drm_crtc_enable(crtc, true);
+				mtk_ddp_comp_io_cmd(output_comp, NULL,
+						    CONNECTOR_PANEL_ENABLE, NULL);
+				mtk_crtc_hw_block_ready(crtc);
+				CRTC_MMP_EVENT_END((int) index, resume,
+						   mtk_crtc->enabled, 0);
+				return;
+			}
+		}
+	}
+
 	mtk_drm_crtc_enable(crtc, false);
 	CRTC_MMP_EVENT_END((int) index, resume,
 			mtk_crtc->enabled, 0);
@@ -23154,6 +23213,17 @@ static void mtk_crtc_init_gce_obj(struct drm_device *drm_dev,
 	for (i = 0; i < EVENT_TYPE_MAX; i++) {
 		mtk_crtc_get_event_name(mtk_crtc, buf, sizeof(buf), i);
 		mtk_crtc->gce_obj.event[i] = cmdq_dev_get_event(dev, buf);
+	}
+	/* MT6789 DTS only defines disp_token_cabc_eof0 (not vdo_cabc_eof0);
+	 * CMD and VDO modes never use EVENT_CABC_EOF concurrently.
+	 */
+	if (mtk_crtc->gce_obj.event[EVENT_VDO_CABC_EOF] < 0 &&
+	    mtk_crtc->gce_obj.event[EVENT_CABC_EOF] >= 0) {
+		mtk_crtc->gce_obj.event[EVENT_VDO_CABC_EOF] =
+			mtk_crtc->gce_obj.event[EVENT_CABC_EOF];
+		DDPMSG("crtc%d fallback EVENT_VDO_CABC_EOF -> %d\n",
+		       drm_crtc_index(&mtk_crtc->base),
+		       mtk_crtc->gce_obj.event[EVENT_VDO_CABC_EOF]);
 	}
 
 	cmdq_buf = &(mtk_crtc->gce_obj.buf);

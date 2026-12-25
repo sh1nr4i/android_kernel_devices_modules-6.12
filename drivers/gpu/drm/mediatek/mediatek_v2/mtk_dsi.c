@@ -6111,6 +6111,10 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 		goto out;
 	}
 
+	if (dsi->panel && ((!dsi->doze_enabled && !dsi->pending_switch) || force_lcm_update) &&
+	    dsi->ext && dsi->ext->funcs && dsi->ext->funcs->lcm_power_set)
+		dsi->ext->funcs->lcm_power_set(dsi->panel, 1);
+
 	if (dsi->slave_dsi) {
 		ret = mtk_preconfig_dsi_enable(dsi->slave_dsi);
 		if (ret < 0) {
@@ -6561,6 +6565,10 @@ SKIP_WAIT_FRAME_DONE:
 		mtk_dsi_stop(dsi->slave_dsi);
 		mtk_dsi_poweroff(dsi->slave_dsi);
 	}
+	if (dsi->panel && ((!new_doze_state && !skip_panel_switch) || force_lcm_update) &&
+	    dsi->ext && dsi->ext->funcs && dsi->ext->funcs->lcm_power_set)
+		dsi->ext->funcs->lcm_power_set(dsi->panel, 0);
+
 	dsi->output_en = false;
 	dsi->doze_enabled = new_doze_state;
 

@@ -732,6 +732,7 @@ struct mtk_panel_funcs {
 	int (*set_backlight_grp_cmdq_v2)(void *dsi_drv, mtk_dsi_ddic_cmd cb,
 		void *handle, unsigned int level, struct mtk_dsi_cmd_option *cmd_opt);
 	int (*reset)(struct drm_panel *panel, int on);
+	int (*lcm_power_set)(struct drm_panel *panel, int on);
 	int (*ata_check)(struct drm_panel *panel);
 	int (*ext_param_set)(struct drm_panel *panel,
 		struct drm_connector *connector, unsigned int mode);

@@ -176,6 +176,8 @@ static struct mtk_drm_property mtk_plane_property[PLANE_PROP_MAX] = {
 	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_W", 0, ULONG_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_H", 0, ULONG_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "MODE", 0, UINT_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "PLANE_PROP_PLANE_ALPHA", 0, 0xFF, 0xFF},
+	{DRM_MODE_PROP_ATOMIC, "PLANE_PROP_ALPHA_CON", 0, 1, 0},
 };
 
 static void mtk_plane_reset(struct drm_plane *plane)
@@ -197,6 +199,8 @@ static void mtk_plane_reset(struct drm_plane *plane)
 	/* Linux alpha property use 16 bit to convey alpha value, so set default to 0xFFFF */
 	plane->state->alpha = DRM_BLEND_ALPHA_OPAQUE;
 	plane->state->pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
+	state->prop_val[PLANE_PROP_PLANE_ALPHA] = 0xFF;
+	state->prop_val[PLANE_PROP_ALPHA_CON] = 0;
 
 	state->base.plane = plane;
 	state->pending.format = DRM_FORMAT_RGB565;
@@ -251,6 +255,10 @@ mtk_plane_duplicate_state(struct drm_plane *plane)
 			old_state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS];
 		state->prop_val[PLANE_PROP_OVL_CSC_SET_COLORTRANSFORM] =
 			old_state->prop_val[PLANE_PROP_OVL_CSC_SET_COLORTRANSFORM];
+		state->prop_val[PLANE_PROP_PLANE_ALPHA] =
+			old_state->prop_val[PLANE_PROP_PLANE_ALPHA];
+		state->prop_val[PLANE_PROP_ALPHA_CON] =
+			old_state->prop_val[PLANE_PROP_ALPHA_CON];
 	}
 
 	state->pending = old_state->pending;
@@ -320,6 +328,15 @@ static int mtk_plane_atomic_set_property(struct drm_plane *plane,
 	for (i = 0; i < PLANE_PROP_MAX; i++) {
 		if (mtk_plane->plane_property[i] == property) {
 			plane_state->prop_val[i] = val;
+			if (i == PLANE_PROP_PLANE_ALPHA) {
+				u8 a = val & 0xFF;
+
+				plane_state->base.alpha = (a << 8) | a;
+			} else if (i == PLANE_PROP_ALPHA_CON) {
+				plane_state->base.pixel_blend_mode =
+					val ? DRM_MODE_BLEND_PREMULTI :
+					      DRM_MODE_BLEND_PIXEL_NONE;
+			}
 			DDPDBG("set property:%s %llu\n", property->name, val);
 			return ret;
 		}
@@ -359,6 +376,17 @@ static int mtk_plane_atomic_get_property(struct drm_plane *plane,
 	return -EINVAL;
 }
 
+static bool mtk_plane_format_mod_supported(struct drm_plane *plane,
+					   u32 format, u64 modifier)
+{
+	/* MediaTek 5.10/Android HWC passes MTK_FMT_PREMULTIPLIED / MTK_FMT_SECURE
+	 * in the low bits of fb->modifier (e.g. 0x0a00000000000001).
+	 */
+	return modifier == DRM_FORMAT_MOD_LINEAR ||
+	       (modifier & ~(u64)(MTK_FMT_PREMULTIPLIED | MTK_FMT_SECURE)) == 0 ||
+	       (modifier >> 56) == 0x0aULL;
+}
+
 static const struct drm_plane_funcs mtk_plane_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
@@ -368,6 +396,7 @@ static const struct drm_plane_funcs mtk_plane_funcs = {
 	.atomic_destroy_state = mtk_drm_plane_destroy_state,
 	.atomic_set_property = mtk_plane_atomic_set_property,
 	.atomic_get_property = mtk_plane_atomic_get_property,
+	.format_mod_supported = mtk_plane_format_mod_supported,
 };
 
 static int mtk_plane_atomic_check(struct drm_plane *plane,

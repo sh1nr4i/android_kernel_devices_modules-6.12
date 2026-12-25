@@ -12,7 +12,7 @@
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
-#include <linux/jiffies.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -75,8 +75,11 @@ struct lcm_setting_table {
 static bool g_dim_enable;
 static bool g_need_dim_enable;
 static bool g_aod_enable;
+static bool g_recovery_boot;
+static bool g_recovery_bl_restored;
+static unsigned int g_last_bl_level;
 static unsigned int g_lcm_fresh_mode;
-static unsigned long g_lcm_unprepare_time;
+static ktime_t g_lcm_unprepare_ktime;
 
 static char bl_tb0[] = { 0x51, 0x0c, 0x7d };
 static char bl_dim[] = { 0x53, 0x28 };
@@ -90,14 +93,20 @@ static inline struct lcm *panel_to_lcm(struct drm_panel *panel)
 static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 {
 	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
+	const u8 *bytes = data;
 	ssize_t ret;
 
 	if (ctx->error < 0)
 		return;
 
-	ret = mipi_dsi_dcs_write_buffer(dsi, data, len);
+	/* Match stock nt37703.ko push_table (0x16e0): cmd > 0xaf uses generic write */
+	if (len > 0 && bytes[0] > 0xaf)
+		ret = mipi_dsi_generic_write(dsi, data, len);
+	else
+		ret = mipi_dsi_dcs_write_buffer(dsi, data, len);
 	if (ret < 0) {
-		dev_err(ctx->dev, "nt37703 dcs write failed: %zd\n", ret);
+		dev_err(ctx->dev, "nt37703 dsi write cmd=0x%02x failed: %zd\n",
+			len > 0 ? bytes[0] : 0, ret);
 		ctx->error = (int)ret;
 	}
 }
@@ -249,13 +258,15 @@ static int panel_ext_reset(struct drm_panel *panel, int on)
 static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
-	unsigned long now_ms;
 
+	dev_info(ctx->dev, "nt37703: lcm_power_set(%d)\n", on);
 	if (on) {
-		now_ms = jiffies_to_msecs(jiffies);
-		while (time_before_eq(now_ms, g_lcm_unprepare_time + 100)) {
-			usleep_range(1000, 1200);
-			now_ms = jiffies_to_msecs(jiffies);
+		if (g_lcm_unprepare_ktime) {
+			s64 elapsed_ms = ktime_ms_delta(ktime_get_boottime(),
+							g_lcm_unprepare_ktime);
+
+			if (elapsed_ms >= 0 && elapsed_ms < 100)
+				msleep(100 - (unsigned int)elapsed_ms);
 		}
 		nt37703_set_gpio(ctx->dev, "dvdd", 1);
 		usleep_range(2000, 2200);
@@ -269,7 +280,7 @@ static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
 		nt37703_set_gpio(ctx->dev, "vci", 0);
 		usleep_range(2000, 2200);
 		nt37703_set_gpio(ctx->dev, "dvdd", 0);
-		g_lcm_unprepare_time = jiffies_to_msecs(jiffies);
+		g_lcm_unprepare_ktime = ktime_get_boottime();
 	}
 	return 0;
 }
@@ -281,6 +292,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 	if (!ctx->prepared)
 		return 0;
 
+	dev_info(ctx->dev, "nt37703: lcm_unprepare\n");
 	if (g_aod_enable) {
 		push_table(ctx, aod_mode_exit_setting,
 			   ARRAY_SIZE(aod_mode_exit_setting));
@@ -297,11 +309,13 @@ static int lcm_unprepare(struct drm_panel *panel)
 static int lcm_prepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
+	bool restored_bl = false;
 	int ret;
 
 	if (ctx->prepared)
 		return 0;
 
+	dev_info(ctx->dev, "nt37703: lcm_prepare start\n");
 	/* Reset sequence: high 5ms -> low 5ms -> high 15ms, then avdd high + 2ms */
 	nt37703_set_gpio(ctx->dev, "reset", 1);
 	usleep_range(5000, 5500);
@@ -316,15 +330,44 @@ static int lcm_prepare(struct drm_panel *panel)
 	push_table(ctx, lcm_initialization_setting,
 		   ARRAY_SIZE(lcm_initialization_setting));
 
+	if (ctx->error == 0 && g_recovery_boot && !g_recovery_bl_restored &&
+	    g_last_bl_level > 0) {
+		unsigned int level = g_last_bl_level;
+		unsigned int mapped;
+
+		if (level > 2047)
+			level = 2047;
+		if (level <= 1023)
+			mapped = (level * 3197) / 1023;
+		else
+			mapped = 3197 + ((level - 1023) * 599) / 1023;
+
+		bl_tb0[1] = (mapped >> 8) & 0x0f;
+		bl_tb0[2] = mapped & 0xff;
+		lcm_dcs_write(ctx, bl_tb0, ARRAY_SIZE(bl_tb0));
+		g_recovery_bl_restored = true;
+		restored_bl = true;
+		dev_info(ctx->dev,
+			 "nt37703: recovery re-init restored bl level=%u mapped=%u\n",
+			 level, mapped);
+	}
+
 	ret = ctx->error;
 	ctx->error = 0;
-	g_dim_enable = false;
-	g_need_dim_enable = true;
+	if (restored_bl && ret == 0) {
+		g_dim_enable = true;
+		g_need_dim_enable = false;
+	} else {
+		g_dim_enable = false;
+		g_need_dim_enable = true;
+	}
 
 	if (ret < 0)
 		lcm_unprepare(panel);
+	else
+		ctx->prepared = true;
 
-	ctx->prepared = true;
+	dev_info(ctx->dev, "nt37703: lcm_prepare done ret=%d\n", ret);
 	return ret;
 }
 
@@ -335,6 +378,7 @@ static int lcm_enable(struct drm_panel *panel)
 	if (ctx->enabled)
 		return 0;
 
+	dev_info(ctx->dev, "nt37703: lcm_enable\n");
 	if (ctx->backlight) {
 		ctx->backlight->props.power = FB_BLANK_UNBLANK;
 		backlight_update_status(ctx->backlight);
@@ -351,6 +395,7 @@ static int lcm_disable(struct drm_panel *panel)
 	if (!ctx->enabled)
 		return 0;
 
+	dev_info(ctx->dev, "nt37703: lcm_disable\n");
 	if (ctx->backlight) {
 		ctx->backlight->props.power = FB_BLANK_POWERDOWN;
 		backlight_update_status(ctx->backlight);
@@ -435,6 +480,7 @@ static const struct drm_display_mode switch_mode_60hz = {
 static struct mtk_panel_params ext_params_120hz = {
 	.pll_clk = 450,
 	.data_rate = 900,
+	.change_fps_by_vfp_send_cmd = 1,
 	.cust_esd_check = 1,
 	.esd_check_enable = 1,
 	.lcm_esd_check_table[0] = {
@@ -447,6 +493,7 @@ static struct mtk_panel_params ext_params_120hz = {
 	.physical_width_um = PHYSICAL_WIDTH_UM,
 	.physical_height_um = PHYSICAL_HEIGHT_UM,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
+	.lp_perline_en = 1,
 	.dsc_params = NT37703_DSC_PARAMS,
 	.dyn_fps = {
 		.switch_en = 1,
@@ -458,6 +505,7 @@ static struct mtk_panel_params ext_params_120hz = {
 static struct mtk_panel_params ext_params_90hz = {
 	.pll_clk = 450,
 	.data_rate = 900,
+	.change_fps_by_vfp_send_cmd = 1,
 	.cust_esd_check = 1,
 	.esd_check_enable = 1,
 	.lcm_esd_check_table[0] = {
@@ -470,6 +518,7 @@ static struct mtk_panel_params ext_params_90hz = {
 	.physical_width_um = PHYSICAL_WIDTH_UM,
 	.physical_height_um = PHYSICAL_HEIGHT_UM,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
+	.lp_perline_en = 1,
 	.dsc_params = NT37703_DSC_PARAMS,
 	.dyn_fps = {
 		.switch_en = 1,
@@ -481,6 +530,7 @@ static struct mtk_panel_params ext_params_90hz = {
 static struct mtk_panel_params ext_params_60hz = {
 	.pll_clk = 450,
 	.data_rate = 900,
+	.change_fps_by_vfp_send_cmd = 1,
 	.cust_esd_check = 1,
 	.esd_check_enable = 1,
 	.lcm_esd_check_table[0] = {
@@ -493,6 +543,7 @@ static struct mtk_panel_params ext_params_60hz = {
 	.physical_width_um = PHYSICAL_WIDTH_UM,
 	.physical_height_um = PHYSICAL_HEIGHT_UM,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
+	.lp_perline_en = 1,
 	.dsc_params = NT37703_DSC_PARAMS,
 	.dyn_fps = {
 		.switch_en = 1,
@@ -509,6 +560,9 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 	if (level > 2047)
 		level = 2047;
 
+	if (level > 0)
+		g_last_bl_level = level;
+
 	/* Piecewise linear curve extracted from stock nt37703.ko */
 	if (level <= 1023)
 		mapped = (level * 3197) / 1023;
@@ -521,14 +575,21 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 	if (!cb)
 		return -1;
 
-	if (g_need_dim_enable) {
-		cb(dsi, handle, bl_dim, ARRAY_SIZE(bl_dim));
+	pr_info_ratelimited("nt37703: setbl level=%u mapped=%u bl=[0x%02x 0x%02x] need_dim=%d dim_en=%d\n",
+			    level, mapped, bl_tb0[1] & 0xff, bl_tb0[2] & 0xff,
+			    g_need_dim_enable, g_dim_enable);
+
+	/* Match stock nt37703.ko: skip dimming on first post-prepare write,
+	 * then enable bl_frc (0x8b 0x80) followed by bl_dim (0x53 0x28).
+	 */
+	if (!g_dim_enable && !g_need_dim_enable) {
 		cb(dsi, handle, bl_frc, ARRAY_SIZE(bl_frc));
-		g_need_dim_enable = false;
+		cb(dsi, handle, bl_dim, ARRAY_SIZE(bl_dim));
 		g_dim_enable = true;
 	}
 
 	cb(dsi, handle, bl_tb0, ARRAY_SIZE(bl_tb0));
+	g_need_dim_enable = false;
 	return 0;
 }
 
@@ -669,6 +730,7 @@ static int panel_ata_check(struct drm_panel *panel)
 
 static struct mtk_panel_funcs ext_funcs = {
 	.reset = panel_ext_reset,
+	.lcm_power_set = panel_ext_lcm_power_set,
 	.set_backlight_cmdq = lcm_setbacklight_cmdq,
 	.set_aod_light_mode = panel_set_aod_light_mode,
 	.ext_param_set = mtk_panel_ext_param_set,
@@ -778,6 +840,18 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->prepared = true;
 	ctx->enabled = true;
 
+	{
+		struct device_node *chosen = of_find_node_by_path("/chosen");
+		int atag_len = 0;
+		const u32 *atag = chosen ?
+			of_get_property(chosen, "atag,boot", &atag_len) : NULL;
+
+		if (atag && atag_len >= (int)(3 * sizeof(u32)) && atag[2] == 2)
+			g_recovery_boot = true;
+		if (chosen)
+			of_node_put(chosen);
+	}
+
 	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs,
 		       DRM_MODE_CONNECTOR_DSI);
 	drm_panel_add(&ctx->panel);
@@ -805,9 +879,11 @@ static void lcm_shutdown(struct mipi_dsi_device *dsi)
 {
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 
+	/* Match stock nt37703.ko: only power down backlight on shutdown;
+	 * do not double-call lcm_unprepare()/lcm_power_set(0) after
+	 * mtk_drm_shutdown() right before warm reboot to recovery.
+	 */
 	lcm_disable(&ctx->panel);
-	lcm_unprepare(&ctx->panel);
-	panel_ext_lcm_power_set(&ctx->panel, 0);
 }
 
 static const struct of_device_id lcm_of_match[] = {
