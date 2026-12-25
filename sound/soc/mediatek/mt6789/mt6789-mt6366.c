@@ -23,6 +23,8 @@
 
 #include "../common/mtk-sp-spk-amp.h"
 
+extern int fsm_add_card_controls(struct snd_soc_card *card);
+
 /*
  * if need additional control for the ext spk amp that is connected
  * after Lineout Buffer / HP Buffer on the codec, put the control in
@@ -1243,6 +1245,8 @@ static int mt6789_mt6366_dev_probe(struct platform_device *pdev)
 	if (ret)
 		dev_info(&pdev->dev, "%s snd_soc_register_card fail %d\n",
 			__func__, ret);
+	else
+		fsm_add_card_controls(card);
 	return ret;
 }
 
