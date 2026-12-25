@@ -730,6 +730,9 @@ ccflags-y += -I$(KS)/drivers/firmware/arm_scmi \
 obj-m += mtk-mbox.o
 mtk-mbox-y := drivers/soc/mediatek/mtk-mbox.o
 
+obj-m += mtk-mbox-mailbox.o
+mtk-mbox-mailbox-y := drivers/mailbox/mtk-mbox-mailbox.o
+
 obj-m += mtk_rpmsg_mbox.o
 mtk_rpmsg_mbox-y := drivers/rpmsg/mtk_rpmsg_mbox.o
 
@@ -758,6 +761,25 @@ mtk_qos-y := \
     drivers/misc/mediatek/qos/mtk_qos_share.o \
     drivers/misc/mediatek/qos/qos-v6893.o \
     drivers/misc/mediatek/qos/mtk_qos_scmi.o
+
+CM_MGR_CFLAGS := \
+    -DCONFIG_MTK_CM_IPI=1 \
+    -DCONFIG_MTK_DVFSRC=1 \
+    -DCONFIG_MTK_DRAMC=1 \
+    -I$(DM)/drivers/misc/mediatek/cm_mgr_legacy_v1 \
+    -I$(DM)/drivers/gpu/drm/mediatek/mediatek_v2 \
+    -I$(DM)/drivers/misc/mediatek/tinysys_scmi \
+    -I$(DM)/drivers/misc/mediatek/include/mt-plat \
+    -I$(DM)/include
+obj-m += mtk_cm_ipi.o
+mtk_cm_ipi-y := drivers/misc/mediatek/cm_mgr_legacy_v1/mtk_cm_ipi.o
+CFLAGS_drivers/misc/mediatek/cm_mgr_legacy_v1/mtk_cm_ipi.o := $(CM_MGR_CFLAGS)
+obj-m += mtk_cm_mgr.o
+mtk_cm_mgr-y := drivers/misc/mediatek/cm_mgr_legacy_v1/mtk_cm_mgr_common.o
+CFLAGS_drivers/misc/mediatek/cm_mgr_legacy_v1/mtk_cm_mgr_common.o := $(CM_MGR_CFLAGS)
+obj-m += mtk_cm_mgr_mt6789.o
+mtk_cm_mgr_mt6789-y := drivers/misc/mediatek/cm_mgr_legacy_v1/mtk_cm_mgr_mt6789.o
+CFLAGS_drivers/misc/mediatek/cm_mgr_legacy_v1/mtk_cm_mgr_mt6789.o := $(CM_MGR_CFLAGS)
 
 obj-m += mcupm.o
 mcupm-y := \
@@ -888,6 +910,8 @@ obj-m += flashlight.o
 flashlight-y := \
     drivers/misc/mediatek/flashlight/flashlight-core.o \
     drivers/misc/mediatek/flashlight/flashlight-device.o
+CFLAGS_drivers/misc/mediatek/flashlight/flashlight-device.o := \
+    -DCONFIG_MTK_FLASHLIGHT_OCP81375=1
 
 obj-m += hf_manager.o
 hf_manager-y := drivers/misc/mediatek/sensor/2.0/core/hf_manager.o
@@ -1510,6 +1534,33 @@ jpeg-driver-y := drivers/misc/mediatek/jpeg/jpeg_drv.o \
 CFLAGS_drivers/misc/mediatek/jpeg/jpeg_drv.o := $(JPEG_CFLAGS)
 CFLAGS_drivers/misc/mediatek/jpeg/jpeg_dma_buf.o := $(JPEG_CFLAGS)
 
+MTK_JPEG_CFLAGS := -I$(DM)/drivers/media/platform/mtk-jpeg \
+                   -I$(DM)/drivers/misc/mediatek/mtk-interconnect \
+                   -I$(DM)/drivers/iommu/arm/arm-smmu-v3
+obj-m += mtk_jpeg.o
+mtk_jpeg-y := drivers/media/platform/mtk-jpeg/mtk_jpeg_core.o \
+              drivers/media/platform/mtk-jpeg/mtk_jpeg_dec_hw.o \
+              drivers/media/platform/mtk-jpeg/mtk_jpeg_dec_parse.o \
+              drivers/media/platform/mtk-jpeg/mtk_jpeg_enc_hw.o
+CFLAGS_drivers/media/platform/mtk-jpeg/mtk_jpeg_core.o := $(MTK_JPEG_CFLAGS)
+CFLAGS_drivers/media/platform/mtk-jpeg/mtk_jpeg_dec_hw.o := $(MTK_JPEG_CFLAGS)
+CFLAGS_drivers/media/platform/mtk-jpeg/mtk_jpeg_dec_parse.o := $(MTK_JPEG_CFLAGS)
+CFLAGS_drivers/media/platform/mtk-jpeg/mtk_jpeg_enc_hw.o := $(MTK_JPEG_CFLAGS)
+
+MTK_RNDIS_CFLAGS := -I$(DM)/drivers/misc/mediatek/usb/usb_rndis \
+                    -I$(DM)/drivers/misc/mediatek/rps \
+                    -I$(srctree)/drivers/usb/gadget \
+                    -I$(srctree)/drivers/usb/gadget/udc
+obj-m += mtk_u_ether.o
+mtk_u_ether-y := drivers/misc/mediatek/usb/usb_rndis/u_ether.o
+CFLAGS_drivers/misc/mediatek/usb/usb_rndis/u_ether.o := $(MTK_RNDIS_CFLAGS)
+
+obj-m += mtk_usb_f_rndis.o
+mtk_usb_f_rndis-y := drivers/misc/mediatek/usb/usb_rndis/f_rndis.o \
+                     drivers/misc/mediatek/usb/usb_rndis/rndis.o
+CFLAGS_drivers/misc/mediatek/usb/usb_rndis/f_rndis.o := $(MTK_RNDIS_CFLAGS)
+CFLAGS_drivers/misc/mediatek/usb/usb_rndis/rndis.o := $(MTK_RNDIS_CFLAGS)
+
 ifeq ($(X6837_RPS_LEGACY_STUB),y)
 CFLAGS_x6837_mtk_dbg_stubs.o += -DX6837_RPS_LEGACY_STUB
 else
@@ -1550,8 +1601,8 @@ IMGSENSOR_CFLAGS := -I$(DM)/drivers/misc/mediatek/imgsensor/inc \
                     -I$(KS)/drivers/thermal \
                     -DNO_I2C_MTK -DNO_CLK_METER -DSENINF_USE_RPM -DDFS_CTRL_BY_OPP \
                     -DSENINF_N3D_SUPPORT -DCONFIG_MTK_IMGSENSOR=1 \
-                    -DS5KHM6SX_MIPI_RAW -DMOT_BOGOTA_GC32E1_MIPI_RAW \
-                    -DGC08A3_MIPI_RAW -DGC02M1MACRO_MIPI_RAW
+                    -DS5KHM6SX_MIPI_RAW -DS5KGD2SP_MIPI_RAW -DMOT_BOGOTA_GC32E1_MIPI_RAW \
+                    -DGC08A3_MIPI_RAW -DGC02M1_MIPI_RAW -DGC02M1MACRO_MIPI_RAW
 
 obj-m += imgsensor_isp6s.o
 imgsensor_isp6s-y := \
@@ -1578,9 +1629,11 @@ imgsensor_isp6s-y := \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/camera_hw/gpio/gpio.o \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/camera_hw/mclk/mclk.o \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/s5khm6sx_mipi_raw/s5khm6sxmipiraw_Sensor.o \
+	drivers/misc/mediatek/imgsensor/src/common/v1_1/s5kgd2sp_mipi_raw/s5kgd2spmipiraw_Sensor.o \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/mot_bogota_gc32e1_mipi_raw/mot_bogota_gc32e1mipi_Sensor.o \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/mot_bogota_gc32e1_mipi_raw/mot_gc32e1_eeprom.o \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/gc08a3_mipi_raw/gc08a3mipi_Sensor.o \
+	drivers/misc/mediatek/imgsensor/src/common/v1_1/gc02m1_mipi_raw/gc02m1mipi_Sensor.o \
 	drivers/misc/mediatek/imgsensor/src/common/v1_1/gc02m1macro_mipi_raw/gc02m1macromipi_Sensor.o
 
 ccflags-y += $(IMGSENSOR_CFLAGS)
@@ -1616,4 +1669,355 @@ mainaf-y := \
 	drivers/misc/mediatek/lens/vcm/proprietary/main/common/gt9768af/GT9768AF.o \
 	drivers/misc/mediatek/lens/vcm/proprietary/main/common/gt9772af/GT9772AF.o
 
-ccflags-y += $(MAINAF_CFLAGS)
+$(foreach f,$(mainaf-y),$(eval CFLAGS_$(f) := $(MAINAF_CFLAGS)))
+
+# ==============================================================================
+# X678B Missing Functional Drivers (Reboot, Camera ISP/DIP/FDVT/EEPROM/Flash/AF,
+# Audio BT-SCO/IPI/ADSP/SCP-Audio/Ultra, Security/Widevine/GZ, Peripherals/Perf)
+# ==============================================================================
+
+# 1. Reboot Mode & Core SoC / UART / PMU
+obj-m += reboot-mode.o
+reboot-mode-y := drivers/power/reset/reboot-mode.o
+
+obj-m += syscon-reboot-mode.o
+syscon-reboot-mode-y := drivers/power/reset/syscon-reboot-mode.o
+CFLAGS_drivers/power/reset/syscon-reboot-mode.o := -I$(DM)/drivers/power/reset
+
+obj-m += mtk-socinfo.o
+mtk-socinfo-y := drivers/soc/mediatek/mtk-socinfo.o
+
+obj-m += arm_dsu_pmu.o
+arm_dsu_pmu-y := drivers/perf/arm_dsu_pmu.o
+
+obj-m += 8250_mtk.o
+8250_mtk-y := drivers/tty/serial/8250/8250_mtk.o
+CFLAGS_drivers/tty/serial/8250/8250_mtk.o := -I$(KS)/drivers/tty/serial/8250
+
+obj-m += mtk-pwm.o
+mtk-pwm-y := drivers/misc/mediatek/pwm/mtk_pwm.o \
+	drivers/misc/mediatek/pwm/pwm_v2/mtk_pwm_hal.o
+MTK_PWM_CFLAGS := -I$(DM)/drivers/misc/mediatek/pwm/include -I$(DM)/drivers/misc/mediatek/pwm/pwm_v2/include
+CFLAGS_drivers/misc/mediatek/pwm/mtk_pwm.o := $(MTK_PWM_CFLAGS)
+CFLAGS_drivers/misc/mediatek/pwm/pwm_v2/mtk_pwm_hal.o := $(MTK_PWM_CFLAGS)
+
+obj-m += mtk_irtx_pwm.o
+mtk_irtx_pwm-y := drivers/misc/mediatek/irtx/mtk_irtx_pwm.o
+
+# 2. Full Camera Stack (ISP 6s, QoS, DIP, FDVT, Camera Mem, EEPROM, OCP81375 Flashlight, AF Lenses)
+CAMISP_CFLAGS := \
+	-I$(DM)/drivers/misc/mediatek/mmp \
+	-I$(DM)/drivers/misc/mediatek/cam_timesync \
+	-I$(DM)/include/dt-bindings/memory \
+	-I$(DM)/drivers/iommu \
+	-I$(DM)/drivers/clk/mediatek \
+	-I$(DM)/drivers/misc/mediatek/mtk-interconnect \
+	-I$(DM)/drivers/misc/mediatek/smi \
+	-I$(DM)/drivers/misc/mediatek/cameraisp/src/common \
+	-I$(DM)/drivers/misc/mediatek/cameraisp/src/isp_6s \
+	-I$(DM)/drivers/misc/mediatek/cameraisp/dip/isp_6s \
+	-I$(DM)/drivers/misc/mediatek/cameraisp/fdvt/5.1/inc \
+	-I$(DM)/drivers/misc/mediatek/mdp \
+	-I$(DM)/drivers/misc/mediatek/cmdq/mailbox \
+	-I$(DM)/drivers/dma-buf/heaps
+
+obj-m += camera_mem.o
+camera_mem-y := drivers/misc/mediatek/camera_mem/camera_mem.o
+CFLAGS_drivers/misc/mediatek/camera_mem/camera_mem.o := $(CAMISP_CFLAGS)
+
+obj-m += cam_qos.o
+cam_qos-y := drivers/misc/mediatek/cameraisp/src/isp_6s/cam_qos.o
+CFLAGS_drivers/misc/mediatek/cameraisp/src/isp_6s/cam_qos.o := $(CAMISP_CFLAGS)
+
+obj-m += camera_isp.o
+camera_isp-y := drivers/misc/mediatek/cameraisp/src/isp_6s/camera_isp.o
+CFLAGS_drivers/misc/mediatek/cameraisp/src/isp_6s/camera_isp.o := $(CAMISP_CFLAGS)
+
+obj-m += camera_dip_isp6s.o
+camera_dip_isp6s-y := drivers/misc/mediatek/cameraisp/dip/isp_6s/camera_dip.o
+CFLAGS_drivers/misc/mediatek/cameraisp/dip/isp_6s/camera_dip.o := $(CAMISP_CFLAGS)
+
+obj-m += camera_fdvt_isp51.o
+camera_fdvt_isp51-y := drivers/misc/mediatek/cameraisp/fdvt/5.1/camera_fdvt.o
+CFLAGS_drivers/misc/mediatek/cameraisp/fdvt/5.1/camera_fdvt.o := $(CAMISP_CFLAGS)
+
+obj-m += camera_rsc_isp60.o
+camera_rsc_isp60-y := \
+	drivers/misc/mediatek/cameraisp/rsc/engine_request.o \
+	drivers/misc/mediatek/cameraisp/rsc/6781/camera_rsc.o
+CFLAGS_drivers/misc/mediatek/cameraisp/rsc/engine_request.o := $(CAMISP_CFLAGS)
+CFLAGS_drivers/misc/mediatek/cameraisp/rsc/6781/camera_rsc.o := $(CAMISP_CFLAGS)
+
+CAMCAL_CFLAGS := \
+	-I$(DM)/drivers/misc/mediatek/imgsensor/inc \
+	-I$(DM)/drivers/misc/mediatek/cam_cal/inc \
+	-I$(DM)/drivers/misc/mediatek/cam_cal/src/custom \
+	-I$(DM)/drivers/misc/mediatek/cam_cal/src/common/v2
+obj-m += camera_eeprom.o
+camera_eeprom-y := \
+	drivers/misc/mediatek/cam_cal/src/common/v2/eeprom_driver.o \
+	drivers/misc/mediatek/cam_cal/src/common/v2/eeprom_i2c_common_driver.o \
+	drivers/misc/mediatek/cam_cal/src/common/v2/eeprom_utils.o \
+	drivers/misc/mediatek/cam_cal/src/custom/eeprom_i2c_custom_driver.o \
+	drivers/misc/mediatek/cam_cal/src/custom/cam_cal_list.o
+CFLAGS_drivers/misc/mediatek/cam_cal/src/common/v2/eeprom_driver.o := $(CAMCAL_CFLAGS)
+CFLAGS_drivers/misc/mediatek/cam_cal/src/common/v2/eeprom_i2c_common_driver.o := $(CAMCAL_CFLAGS)
+CFLAGS_drivers/misc/mediatek/cam_cal/src/common/v2/eeprom_utils.o := $(CAMCAL_CFLAGS)
+CFLAGS_drivers/misc/mediatek/cam_cal/src/custom/eeprom_i2c_custom_driver.o := $(CAMCAL_CFLAGS)
+CFLAGS_drivers/misc/mediatek/cam_cal/src/custom/cam_cal_list.o := $(CAMCAL_CFLAGS)
+
+obj-m += flashlights-ocp81375.o
+flashlights-ocp81375-y := drivers/misc/mediatek/flashlight/flashlights-ocp81375.o
+CFLAGS_drivers/misc/mediatek/flashlight/flashlights-ocp81375.o := \
+	-I$(DM)/drivers/misc/mediatek/flashlight \
+	-I$(DM)/drivers/misc/mediatek/power_throttling \
+	-I$(DM)/drivers/misc/mediatek/pbm \
+	-Wno-unused-result
+
+MAIN2AF_CFLAGS := -I$(DM)/drivers/misc/mediatek/lens/vcm/proprietary/main2/inc -DCONFIG_MTK_LENS=1
+obj-m += main2af.o
+main2af-y := \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/main2_lens.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/ak7371af/AK7371AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/ak7374af/AK7374AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/aw8601csraf/AW8601CSRAF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/bu64748af/bu64748_function.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/bu64748af/bu64748af.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/dw9718taf/DW9718TAF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/gt9772af/GT9772AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898212xdaf_f/LC898212XDAF_F.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898212xdaf_f/LC89821x_STMV.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898217af/LC898217AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898217afa/LC898217AFA.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898217afb/LC898217AFB.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898217afc/LC898217AFC.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main2/common/mot_cancunf_dw9714af/MOT_CANCUNF_DW9714AF.o
+$(foreach f,$(main2af-y),$(eval CFLAGS_$(f) := $(MAIN2AF_CFLAGS)))
+CFLAGS_drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898212xdaf_f/LC898212XDAF_F.o += -I$(DM)/drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898212xdaf_f/inc
+CFLAGS_drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898212xdaf_f/LC89821x_STMV.o += -I$(DM)/drivers/misc/mediatek/lens/vcm/proprietary/main2/common/lc898212xdaf_f/inc
+
+MAIN3AF_CFLAGS := -I$(DM)/drivers/misc/mediatek/lens/vcm/proprietary/main3/inc -DCONFIG_MTK_LENS=1
+obj-m += main3af.o
+main3af-y := \
+	drivers/misc/mediatek/lens/vcm/proprietary/main3/main3_lens.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main3/common/ak7371af/AK7371AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main3/common/bu24253af/BU24253AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/main3/common/gt9772af/GT9772AF.o
+$(foreach f,$(main3af-y),$(eval CFLAGS_$(f) := $(MAIN3AF_CFLAGS)))
+
+SUBAF_CFLAGS := -I$(DM)/drivers/misc/mediatek/lens/vcm/proprietary/sub/inc -DCONFIG_MTK_LENS=1
+obj-m += subaf.o
+subaf-y := \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/sub_lens.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/ad5820af/AD5820AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/ad5823af/AD5823AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/ak7345af/AK7345AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/ak7371af/AK7371AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/bu6424af/BU6424AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/bu6429af/BU6429AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/dw9714af/DW9714AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/dw9718af/DW9718AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/dw9814af/DW9814AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/fm50af/FM50AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/lc898212af/LC898212AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/lc898214af/LC898214AF.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub/common/wv511aaf/WV511AAF.o
+$(foreach f,$(subaf-y),$(eval CFLAGS_$(f) := $(SUBAF_CFLAGS)))
+
+SUB2AF_CFLAGS := -I$(DM)/drivers/misc/mediatek/lens/vcm/proprietary/sub2/inc -DCONFIG_MTK_LENS=1
+obj-m += sub2af.o
+sub2af-y := \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub2/sub2_lens.o \
+	drivers/misc/mediatek/lens/vcm/proprietary/sub2/common/ak7371af/AK7371AF.o
+$(foreach f,$(sub2af-y),$(eval CFLAGS_$(f) := $(SUB2AF_CFLAGS)))
+
+# 3. Audio BT-SCO & SCP Ultrasound / Audio IPI
+obj-m += mtk-btcvsd.o
+mtk-btcvsd-y := sound/soc/mediatek/common/mtk-btcvsd.o
+
+AUDIO_SCP_CFLAGS := \
+	-I$(DM)/drivers/misc/mediatek/audio_ipi/include \
+	-I$(DM)/drivers/misc/mediatek/adsp/include \
+	-I$(DM)/drivers/misc/mediatek/scp/include \
+	-I$(DM)/drivers/misc/mediatek/scp/rv \
+	-I$(DM)/sound/soc/mediatek/audio_scp \
+	-I$(DM)/sound/soc/mediatek/common \
+	-I$(DM)/sound/soc/mediatek/ultrasound/ultra_common \
+	-I$(DM)/sound/soc/mediatek/ultrasound/ultra_scp \
+	-I$(DM)/sound/soc/mediatek/ultrasound \
+	-I$(DM)/drivers/misc/mediatek/aee \
+	-I$(DM)/drivers/misc/mediatek/include/mt-plat \
+	-DCONFIG_MTK_TINYSYS_SCP_SUPPORT=1
+
+obj-m += mtk-scp-audiocommon.o
+mtk-scp-audiocommon-y := \
+	sound/soc/mediatek/audio_scp/audio_mbox.o \
+	sound/soc/mediatek/audio_scp/scp_audio_ipi.o \
+	sound/soc/mediatek/audio_scp/scp_audio_fs.o
+CFLAGS_sound/soc/mediatek/audio_scp/audio_mbox.o := $(AUDIO_SCP_CFLAGS)
+CFLAGS_sound/soc/mediatek/audio_scp/scp_audio_ipi.o := $(AUDIO_SCP_CFLAGS)
+CFLAGS_sound/soc/mediatek/audio_scp/scp_audio_fs.o := $(AUDIO_SCP_CFLAGS)
+
+obj-m += mtk-scp-ultra.o
+mtk-scp-ultra-y := sound/soc/mediatek/ultrasound/ultra_common/mtk-scp-ultra.o
+CFLAGS_sound/soc/mediatek/ultrasound/ultra_common/mtk-scp-ultra.o := $(AUDIO_SCP_CFLAGS)
+
+obj-m += snd-soc-mtk-scp-ultra.o
+snd-soc-mtk-scp-ultra-y := \
+	sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-pcm.o \
+	sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-mem-control.o \
+	sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-platform-driver.o \
+	sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-common.o \
+	sound/soc/mediatek/ultrasound/ultra_scp/ultra_ipi.o
+CFLAGS_sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-pcm.o := $(AUDIO_SCP_CFLAGS)
+CFLAGS_sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-mem-control.o := $(AUDIO_SCP_CFLAGS)
+CFLAGS_sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-platform-driver.o := $(AUDIO_SCP_CFLAGS)
+CFLAGS_sound/soc/mediatek/ultrasound/ultra_scp/mtk-scp-ultra-common.o := $(AUDIO_SCP_CFLAGS)
+CFLAGS_sound/soc/mediatek/ultrasound/ultra_scp/ultra_ipi.o := $(AUDIO_SCP_CFLAGS)
+
+# 4. Security / DRM / Widevine / RNG / DevAPC / GPU QoS
+obj-m += widevine_driver.o
+widevine_driver-y := drivers/misc/mediatek/widevine_drm/widevine_driver.o
+CFLAGS_drivers/misc/mediatek/widevine_drm/widevine_driver.o := -I$(DM)/drivers/dma-buf/heaps
+
+obj-m += sec-rng.o
+sec-rng-y := drivers/char/hw_random/sec-rng.o
+
+obj-m += device-apc-common.o
+device-apc-common-y := drivers/soc/mediatek/devapc/devapc-mtk-multi-ao.o
+
+obj-m += device-apc-mt6789.o
+device-apc-mt6789-y := drivers/soc/mediatek/devapc/devapc-mt6789.o
+
+obj-m += mtk_gpu_qos.o
+mtk_gpu_qos-y := drivers/gpu/mediatek/gpu_bm/gpu_bm.o
+CFLAGS_drivers/gpu/mediatek/gpu_bm/gpu_bm.o := \
+	-I$(DM)/drivers/misc/mediatek/sspm/v2 \
+	-I$(DM)/drivers/misc/mediatek/qos \
+	-I$(DM)/drivers/gpu/mediatek/gpufreq \
+	-I$(DM)/drivers/gpu/mediatek/ged/include \
+	-I$(DM)/drivers/gpu/mediatek \
+	-DCONFIG_MTK_QOS_FRAMEWORK=1 -DCONFIG_MTK_TINYSYS_SSPM_V3=1 \
+	-DMTK_QOS_FRAMEWORK -DMTK_SCMI
+
+# 5. Camera Timesync (needed by camera_isp.ko)
+obj-m += archcounter_timesync.o
+archcounter_timesync-y := drivers/misc/mediatek/cam_timesync/archcounter_timesync.o
+
+# 6. ADSP & Audio IPI & AudioDSP Common (needed by mtk-scp-audiocommon.ko & DSP audio)
+ADSP_CFLAGS := \
+	-I$(DM)/drivers/misc/mediatek/adsp \
+	-I$(DM)/drivers/misc/mediatek/adsp/include \
+	-I$(DM)/drivers/misc/mediatek/audio_ipi/include \
+	-I$(DM)/drivers/misc/mediatek/scp/include \
+	-I$(DM)/drivers/misc/mediatek/scp/rv \
+	-I$(DM)/drivers/misc/mediatek/slbc \
+	-I$(DM)/drivers/clk/mediatek \
+	-I$(DM)/drivers/misc/mediatek/aee/aed \
+	-I$(DM)/sound/soc/mediatek/audio_scp \
+	-I$(DM)/sound/soc/mediatek/audio_dsp \
+	-I$(DM)/sound/soc/mediatek/common \
+	-DCONFIG_MTK_TINYSYS_SCP_SUPPORT=1 \
+	-DCONFIG_MTK_AUDIODSP_SUPPORT=1 \
+	-DCONFIG_MTK_SCP_AUDIO=1
+
+obj-m += adsp.o
+adsp-y := \
+	drivers/misc/mediatek/adsp/adsp_core.o \
+	drivers/misc/mediatek/adsp/adsp_fs.o \
+	drivers/misc/mediatek/adsp/adsp_semaphore.o \
+	drivers/misc/mediatek/adsp/adsp_logger.o \
+	drivers/misc/mediatek/adsp/adsp_feature_table.o \
+	drivers/misc/mediatek/adsp/adsp_timesync.o \
+	drivers/misc/mediatek/adsp/adsp_awake.o \
+	drivers/misc/mediatek/adsp/adsp_reserved_mem.o \
+	drivers/misc/mediatek/adsp/adsp_platform_wrap.o \
+	drivers/misc/mediatek/adsp/adsp_mbox.o \
+	drivers/misc/mediatek/adsp/adsp_platform_driver.o \
+	drivers/misc/mediatek/adsp/adsp_excep.o \
+	drivers/misc/mediatek/adsp/adsp_qos.o \
+	drivers/misc/mediatek/adsp/adsp_bus_monitor.o \
+	drivers/misc/mediatek/adsp/adsp_ipic.o \
+	drivers/misc/mediatek/adsp/adsp_dbg_dump.o \
+	drivers/misc/mediatek/adsp/adsp_dbg.o
+$(foreach f,$(adsp-y),$(eval CFLAGS_$(f) := $(ADSP_CFLAGS)))
+
+obj-m += audio_ipi.o
+audio_ipi-y := \
+	drivers/misc/mediatek/audio_ipi/common/audio_ipi.o \
+	drivers/misc/mediatek/audio_ipi/common/audio_task_manager.o \
+	drivers/misc/mediatek/audio_ipi/common/audio_messenger_ipi.o \
+	drivers/misc/mediatek/audio_ipi/common/audio_ipi_queue.o \
+	drivers/misc/mediatek/audio_ipi/common/adsp_ipi_queue.o \
+	drivers/misc/mediatek/audio_ipi/common/audio_ipi_dma.o \
+	drivers/misc/mediatek/audio_ipi/common/audio_ringbuf.o \
+	drivers/misc/mediatek/audio_ipi/common/audio_ipi_platform_common.o \
+	drivers/misc/mediatek/audio_ipi/v4/audio_ipi_platform.o
+$(foreach f,$(audio_ipi-y),$(eval CFLAGS_$(f) := $(ADSP_CFLAGS)))
+
+obj-m += snd-soc-audiodsp-common.o
+snd-soc-audiodsp-common-y := \
+	sound/soc/mediatek/audio_dsp/audio_buf.o \
+	sound/soc/mediatek/audio_dsp/mtk-dsp-dai.o \
+	sound/soc/mediatek/audio_dsp/mtk-dsp-pcm.o \
+	sound/soc/mediatek/audio_dsp/mtk-dsp-common.o \
+	sound/soc/mediatek/audio_dsp/mtk-dsp-platform-driver.o \
+	sound/soc/mediatek/audio_dsp/mtk-dsp-mem-control.o
+$(foreach f,$(snd-soc-audiodsp-common-y),$(eval CFLAGS_$(f) := $(ADSP_CFLAGS)))
+
+# 7. GenieZone / MTEE Trusty Hypervisor Modules
+GZ_CFLAGS := \
+	-I$(DM)/drivers/misc/mediatek/geniezone \
+	-I$(DM)/drivers/misc/mediatek/geniezone/include \
+	-I$(DM)/drivers/misc/mediatek/geniezone/public \
+	-I$(DM)/drivers/misc/mediatek/trusted_mem/public \
+	-I$(DM)/drivers/misc/mediatek/trusted_mem/ssmr \
+	-I$(DM)/drivers/dma-buf/heaps \
+	-DCONFIG_MTK_ENABLE_GENIEZONE=1 \
+	-DCONFIG_MTK_GZ_MAIN=1 \
+	-DCONFIG_MTK_GZ_TZ_SYSTEM=1 \
+	-DCONFIG_MTK_GZ_IRQ=1 \
+	-DCONFIG_MTK_GZ_VIRTIO=1 \
+	-DCONFIG_MTK_GZ_VIRTIO_IPC=1 \
+	-DCONFIG_MTK_GZ_LOG=1
+
+obj-m += gz_trusty_mod.o
+gz_trusty_mod-y := \
+	drivers/misc/mediatek/geniezone/gz-trusty/trusty.o \
+	drivers/misc/mediatek/geniezone/gz-trusty/smcnr-table.o
+$(foreach f,$(gz_trusty_mod-y),$(eval CFLAGS_$(f) := $(GZ_CFLAGS)))
+
+obj-m += gz_irq_mod.o
+gz_irq_mod-y := drivers/misc/mediatek/geniezone/gz-trusty/trusty-irq.o
+CFLAGS_drivers/misc/mediatek/geniezone/gz-trusty/trusty-irq.o := $(GZ_CFLAGS)
+
+obj-m += gz_virtio_mod.o
+gz_virtio_mod-y := \
+	drivers/misc/mediatek/geniezone/gz-trusty/trusty-virtio.o \
+	drivers/misc/mediatek/geniezone/gz-trusty/trusty-mem.o
+$(foreach f,$(gz_virtio_mod-y),$(eval CFLAGS_$(f) := $(GZ_CFLAGS)))
+
+obj-m += gz_ipc_mod.o
+gz_ipc_mod-y := drivers/misc/mediatek/geniezone/gz-trusty/trusty-ipc.o
+CFLAGS_drivers/misc/mediatek/geniezone/gz-trusty/trusty-ipc.o := $(GZ_CFLAGS)
+
+obj-m += gz_log_mod.o
+gz_log_mod-y := drivers/misc/mediatek/geniezone/gz-trusty/gz-log.o
+CFLAGS_drivers/misc/mediatek/geniezone/gz-trusty/gz-log.o := $(GZ_CFLAGS)
+
+obj-m += gz_tz_system.o
+gz_tz_system-y := \
+	drivers/misc/mediatek/geniezone/tz_system.o \
+	drivers/misc/mediatek/geniezone/mtee-kree/tz_mmap.o \
+	drivers/misc/mediatek/geniezone/mtee-kree/kree_mem.o
+$(foreach f,$(gz_tz_system-y),$(eval CFLAGS_$(f) := $(GZ_CFLAGS)))
+
+obj-m += gz_main_mod.o
+gz_main_mod-y := \
+	drivers/misc/mediatek/geniezone/gz_main.o \
+	drivers/misc/mediatek/geniezone/mtee_ut/gz_ut.o \
+	drivers/misc/mediatek/geniezone/mtee_ut/gz_shmem_ut.o \
+	drivers/misc/mediatek/geniezone/mtee_ut/gz_vreg_ut.o
+$(foreach f,$(gz_main_mod-y),$(eval CFLAGS_$(f) := $(GZ_CFLAGS)))
+
+
