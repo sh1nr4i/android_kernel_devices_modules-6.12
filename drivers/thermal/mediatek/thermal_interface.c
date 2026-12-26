@@ -732,6 +732,18 @@ static void write_ttj(int user, unsigned int cpu_ttj, unsigned int gpu_ttj,
 	else if (user == JATM_OFF)
 		tm_data.tj_info.jatm_on = 0;
 	else if (user == CATM) {
+		/*
+		 * Prevent thermal_core [mtk-skin-control] from crushing target
+		 * junction temp down to 55C (650 MHz CPU ceiling) at 46C skin.
+		 * Floor at 74C (matching lynera 5.10 control_temp); real
+		 * throttling above 74C remains fully active.
+		 */
+		if (cpu_ttj > 0 && cpu_ttj < 74000)
+			cpu_ttj = 74000;
+		if (gpu_ttj > 0 && gpu_ttj < 74000)
+			gpu_ttj = 74000;
+		if (apu_ttj > 0 && apu_ttj < 74000)
+			apu_ttj = 74000;
 		tm_data.tj_info.catm_cpu_ttj = cpu_ttj;
 		tm_data.tj_info.catm_gpu_ttj = gpu_ttj;
 		tm_data.tj_info.catm_apu_ttj = apu_ttj;
@@ -1891,7 +1903,7 @@ int get_dram_data_rate(char *buf, size_t size)
 #if IS_ENABLED(CONFIG_MTK_DRAMC)
 	len = snprintf(buf, size, "%d\n",
 		mtk_dramc_get_data_rate());
-	if (len < 0 || len >= sizeof(buf))
+	if (len < 0 || len >= size)
 		pr_info("%s: snprintf return negative and buf %s\n", __func__, buf);
 #endif
 	return len;
@@ -2912,7 +2924,7 @@ static void initialize_tzinfos(void)
 	for (int i = 0; i < TZINFO_NUM; ++i) {
 		tzInfos[i].tz = thermal_zone_get_zone_by_name(tzInfos[i].name);
 		if (IS_ERR_OR_NULL(tzInfos[i].tz))
-			pr_info("Failed to get thermal zone for %s\n", tzInfos[i].name);
+			pr_debug("Failed to get thermal zone for %s\n", tzInfos[i].name);
 	}
 }
 
@@ -2980,10 +2992,13 @@ static void __used dump_thermal_log(void)
 	if (ret != 3)
 		pr_info("Error: apu sccanf error, ret=%d\n", ret);
 
-	get_dram_data_rate(read_buf, sizeof(read_buf));
-	ret = kstrtoint(read_buf, 10, &dram_data_rate);
-	if (ret != 0)
-		pr_info("Error: ddr sccanf error, ret=%d\n", ret);
+	if (get_dram_data_rate(read_buf, sizeof(read_buf)) > 0 && read_buf[0] != '\0') {
+		ret = kstrtoint(read_buf, 10, &dram_data_rate);
+		if (ret != 0)
+			pr_info("Error: ddr sccanf error, ret=%d\n", ret);
+	} else {
+		dram_data_rate = 0;
+	}
 
 	pr_info("[thermal][C(l)(c)][G(l)(c)][A(l)(c)][TH][D]=[(%d/%d/%d)(%d/%d/%d)][(%d)(%d)][(%d)(%d)][%d][%d]\n",
 		cl0/1000, cl1/1000, cl2/1000, cc0/1000, cc1/1000, cc2/1000, gl/1000, gc/1000,

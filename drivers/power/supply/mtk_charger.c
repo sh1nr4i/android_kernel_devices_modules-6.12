@@ -364,7 +364,7 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 
 	if (of_property_read_u32(np, "jeita_temp_below_t0_cv", &val) >= 0)
 		info->data.jeita_temp_below_t0_cv = val;
-	if (of_property_read_u32(np, "jeita-temp-below-t0-cv", &val) >= 0)
+	else if (of_property_read_u32(np, "jeita-temp-below-t0-cv", &val) >= 0)
 		info->data.jeita_temp_below_t0_cv = val;
 	else {
 		chr_err("use default JEITA_TEMP_BELOW_T0_CV:%d\n",
@@ -552,7 +552,7 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 
 	if (of_property_read_u32(np, "ac_charger_current", &val) >= 0)
 		info->data.ac_charger_current = val;
-	if (of_property_read_u32(np, "ac-charger-current", &val) >= 0)
+	else if (of_property_read_u32(np, "ac-charger-current", &val) >= 0)
 		info->data.ac_charger_current = val;
 	else {
 		chr_err("use default AC_CHARGER_CURRENT:%d\n",
@@ -3217,11 +3217,45 @@ stop_charging:
 }
 
 static int  mtk_charger_tcmd_set_usb_current(void *input, int  val);
+int notify_adapter_event(struct notifier_block *notifier,
+			 unsigned long evt, void *val);
+
+static void mtk_charger_bind_adapters(struct mtk_charger *info, bool log_missing)
+{
+	int i;
+
+	for (i = 0; i < MAX_TA_IDX; i++) {
+		struct adapter_device *adev;
+
+		if (info->adapter_dev[i])
+			continue;
+		adev = get_adapter_by_name(adapter_type_names[i]);
+		if (!adev) {
+			if (log_missing)
+				chr_err("%s: No %s found\n", __func__,
+					adapter_type_names[i]);
+			continue;
+		}
+		info->ta_nb[i].nb.notifier_call = notify_adapter_event;
+		info->ta_nb[i].info = info;
+		register_adapter_device_notifier(adev, &(info->ta_nb[i].nb));
+		mutex_lock(&info->ta_lock);
+		info->adapter_dev[i] = adev;
+		mutex_unlock(&info->ta_lock);
+		if (!log_missing)
+			chr_err("%s: late-bound %s\n", __func__,
+				adapter_type_names[i]);
+	}
+}
+
 static bool charger_init_algo(struct mtk_charger *info)
 {
 	struct chg_alg_device *alg;
 	int idx = 0;
 	int ret = 0;
+
+	if (!info->adapter_dev[PD])
+		mtk_charger_bind_adapters(info, false);
 
 	info->chg1_dev = get_charger_by_name("primary_chg");
 	if (info->chg1_dev)
@@ -6051,6 +6085,9 @@ static int charger_routine_thread(void *arg)
 
 		is_charger_on = mtk_is_charger_on(info);
 
+		if (!info->adapter_dev[PD])
+			mtk_charger_bind_adapters(info, false);
+
 		if (info->charger_thread_polling == true)
 			mtk_charger_start_timer(info);
 
@@ -6627,6 +6664,12 @@ static int psy_charger_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		val->intval = info->chg_data[idx].cp_ichg_limit;
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		val->intval = info->mmi.adaptive_charging_disable_ibat;
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+		val->intval = info->data.battery_cv;
 		break;
 	default:
 		return -EINVAL;
@@ -7435,18 +7478,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	info->log_level = CHRLOG_ERROR_LEVEL;
 	mtk_adapter_protocol_init(info);
 
-	for (i = 0;i < MAX_TA_IDX;i++) {
-		info->adapter_dev[i] =
-			get_adapter_by_name(adapter_type_names[i]);
-		if (!info->adapter_dev[i])
-			chr_err("%s: No %s found\n", __func__, adapter_type_names[i]);
-		else {
-			info->ta_nb[i].nb.notifier_call = notify_adapter_event;
-			info->ta_nb[i].info = info;
-			register_adapter_device_notifier(info->adapter_dev[i],
-					&(info->ta_nb[i].nb));
-		}
-	}
+	mtk_charger_bind_adapters(info, true);
 
 	sc_init(&info->sc);
 	info->chg_alg_nb.notifier_call = chg_alg_event;

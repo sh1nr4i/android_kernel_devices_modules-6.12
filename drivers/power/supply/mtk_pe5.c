@@ -371,12 +371,13 @@ static u32 pe50_get_ita_pwr_lmt_by_vta(struct pe50_algo_info *info, u32 vta)
 	u32 ita_pwr_lmt;
 
 	u32 pdp = min_t(u32, auth_data->pdp, 68);
+	u32 pdp_uw_per_w = data->pwr_throttled ? 700000 : 1000000;
 
 	if (!auth_data->pwr_lmt)
 		return data->ita_lmt;
 
-	ita_pwr_lmt = precise_div(pdp * 1000000, vta);
-	/* Round to nearest level */
+	ita_pwr_lmt = div_u64((u64)pdp * pdp_uw_per_w, vta);
+	/* Round down to ita_step in CC mode to stay within power limit. */
 	if (auth_data->support_cc) {
 		ita_pwr_lmt /= auth_data->ita_step;
 		ita_pwr_lmt *= auth_data->ita_step;
@@ -2036,6 +2037,53 @@ out:
 	return 0;
 }
 
+static bool pe50_can_try_dual_dvchg(struct pe50_algo_info *info)
+{
+	struct pe50_algo_data *data = info->data;
+	struct pe50_algo_desc *desc = info->desc;
+	struct pe50_ta_auth_data *auth_data = &data->ta_auth_data;
+	int cur_lmt = pe50_get_ita_lmt(info);
+	int dual_ita_lmt = min(desc->ita_level_dual[PE50_RCABLE_NORMAL],
+			       (u32)auth_data->ita_max);
+	int dual_eff = dual_ita_lmt;
+
+	if (!data->is_dvchg_exist[PE50_DVCHG_SLAVE] || data->tried_dual_dvchg)
+		return false;
+	if (cur_lmt < (int)(2 * desc->idvchg_term))
+		return false;
+
+	/*
+	 * Compare thermal-derated dual-CP capacity against data->idvchg_cc so
+	 * moderate tbat/tta/tdvchg derating (e.g. 500 mA at 38C) does not block
+	 * dual-CP against the single-CP 3 A ceiling. External/power caps remain
+	 * hard gates, and thermal limits stay enforced after switching.
+	 */
+	mutex_lock(&data->ext_lock);
+	if (data->input_current_limit >= 0)
+		dual_eff = min(dual_eff, data->input_current_limit);
+	mutex_unlock(&data->ext_lock);
+	if (auth_data->pwr_lmt && data->vta_setting > 0) {
+		u32 pdp = min_t(u32, auth_data->pdp, 68);
+		u32 pdp_uw_per_w = data->pwr_throttled ? 700000 : 1000000;
+		u32 raw_pwr_lmt = div_u64((u64)pdp * pdp_uw_per_w,
+					  data->vta_setting);
+
+		dual_eff = min(dual_eff, (int)raw_pwr_lmt);
+	}
+	if (desc->tta_curlmt[data->tta_level] < 0 ||
+	    desc->tbat_curlmt[data->tbat_level] < 0 ||
+	    desc->tdvchg_curlmt[data->tdvchg_level] < 0)
+		return false;
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tta_curlmt[data->tta_level]);
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tbat_curlmt[data->tbat_level]);
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tdvchg_curlmt[data->tdvchg_level]);
+
+	return dual_eff >= (int)data->idvchg_cc;
+}
+
 static int pe50_algo_measure_r_with_ta_cc(struct pe50_algo_info *info)
 {
 	int ret;
@@ -2068,8 +2116,7 @@ static int pe50_algo_measure_r_with_ta_cc(struct pe50_algo_info *info)
 		 data->r_sw, data->r_bat, data->r_cable, data->r_total);
 
 	/* If haven't tried dual dvchg, try it once */
-	if (data->is_dvchg_exist[PE50_DVCHG_SLAVE] && !data->tried_dual_dvchg &&
-	    data->idvchg_cc <= pe50_get_ita_lmt(info)) {
+	if (pe50_can_try_dual_dvchg(info)) {
 		PE50_INFO("try dual dvchg\n");
 		data->tried_dual_dvchg = true;
 		data->idvchg_term = 2 * desc->idvchg_term;
@@ -2436,9 +2483,8 @@ static int pe50_algo_ss_dvchg_with_ta_cv(struct pe50_algo_info *info)
 	}
 
 	/* Turn on slave dvchg if ita_measure >= idvchg_ss_init */
-	if (data->is_dvchg_exist[PE50_DVCHG_SLAVE] && !data->tried_dual_dvchg &&
-	    data->ita_measure >= desc->idvchg_ss_init &&
-	    data->idvchg_cc <= pe50_get_ita_lmt(info)) {
+	if (data->ita_measure >= desc->idvchg_ss_init &&
+	    pe50_can_try_dual_dvchg(info)) {
 		PE50_INFO("try dual dvchg\n");
 		data->tried_dual_dvchg = true;
 		data->idvchg_term = 2 * desc->idvchg_term;
@@ -2447,6 +2493,12 @@ static int pe50_algo_ss_dvchg_with_ta_cv(struct pe50_algo_info *info)
 		ret = pe50_select_ita_lmt_by_r(info, true);
 		if (ret < 0) {
 			PE50_ERR("select dual dvchg ita lmt fail(%d)\n", ret);
+			goto single_dvchg_select_ita;
+		}
+		idvchg_lmt = pe50_get_idvchg_lmt(info);
+		if (idvchg_lmt < data->idvchg_term) {
+			PE50_ERR("idvchg_lmt(%d) < 2 * idvchg_term(%d)\n",
+				 idvchg_lmt, desc->idvchg_term);
 			goto single_dvchg_select_ita;
 		}
 		ret = pe50_enable_dvchg_charging(info, PE50_DVCHG_MASTER,
@@ -2928,11 +2980,14 @@ static bool pe50_check_charging_time(struct pe50_algo_info *info,
 	etime = ktime_get_boottime();
 	time_diff = ktime_sub(etime, data->stime);
 	dtime = ktime_to_timespec64(time_diff);
-	/* RFC also enforces its original attachment deadline in the adapter. */
+	/* Match stock pe50_check_charging_duration: throttle instead of stopping. */
 	if (data->ta_auth_data.max_power_duration &&
 	    dtime.tv_sec >= data->ta_auth_data.max_power_duration) {
-		PE50_INFO("TA power duration expired\n");
-		return false;
+		if (!data->pwr_throttled) {
+			PE50_INFO("TA power duration (%u s) reached, throttling to 70%%\n",
+				  data->ta_auth_data.max_power_duration);
+			data->pwr_throttled = true;
+		}
 	}
 	if (dtime.tv_sec >= desc->chg_time_max) {
 		PE50_ERR("PE5.0 algo timeout(%d, %d)\n", (int)dtime.tv_sec,
@@ -3520,6 +3575,7 @@ static inline int __pe50_plugout_reset(struct pe50_algo_info *info,
 
 	PE50_DBG("++\n");
 	data->ta_ready = false;
+	data->pwr_throttled = false;
 	memset(auth_data, 0, sizeof(*auth_data));
 	pe50_algo_data_partial_reset(info);
 	return pe50_stop(info, sinfo);

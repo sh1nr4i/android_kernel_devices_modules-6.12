@@ -71,7 +71,7 @@ struct mtk_rfc {
 	bool authenticated;
 	bool charging;
 	bool budget_started;
-	bool exhausted;
+	bool power_throttled;
 	unsigned long deadline;
 	u32 vmin, vmax, imin, imax;
 	u32 watts, duration;
@@ -196,8 +196,6 @@ static int rfc_ready(struct mtk_rfc *rfc)
 		return ret;
 	if (!rfc->authenticated)
 		return -EACCES;
-	if (rfc->exhausted || time_after_eq(jiffies, rfc->deadline))
-		return -ETIME;
 	return 0;
 }
 
@@ -328,10 +326,23 @@ static int rfc_target(struct mtk_rfc *rfc, int mv, int ma)
 {
 	u8 data[4];
 
+	u64 limit_uw = (u64)rfc->watts * 1000000;
+
 	if (mv < rfc->vmin || mv > rfc->vmax ||
 	    ma < rfc->imin || ma > rfc->imax)
 		return -ERANGE;
-	if (rfc->power_limited && (u64)mv * ma > (u64)rfc->watts * 1000000)
+	if (rfc->budget_started && time_after_eq(jiffies, rfc->deadline)) {
+		if (!rfc->power_throttled) {
+			rfc->power_throttled = true;
+			dev_info(&rfc->client->dev,
+				 "RFC max power duration (%u s) reached, throttling to 70%%\n",
+				 rfc->duration);
+			rfc_set_diag(rfc, "throttle:70pct %uW %us",
+				     rfc->watts, rfc->duration);
+		}
+		limit_uw = (u64)rfc->watts * 700000;
+	}
+	if (rfc->power_limited && (u64)mv * ma > limit_uw)
 		return -ERANGE;
 	put_unaligned_le16(mv, data);
 	put_unaligned_le16(ma, data + 2);
@@ -558,12 +569,7 @@ static int rfc_authentication(struct adapter_device *adapter,
 	if (rfc->budget_generation != atomic_read(&rfc->cable_generation)) {
 		rfc->budget_generation = atomic_read(&rfc->cable_generation);
 		rfc->budget_started = false;
-		rfc->exhausted = false;
-	}
-	if (rfc->exhausted || (rfc->budget_started &&
-			      time_after_eq(jiffies, rfc->deadline))) {
-		ret = -ETIME;
-		goto out;
+		rfc->power_throttled = false;
 	}
 	ret = rfc_handshake(rfc);
 	if (ret) {
@@ -666,10 +672,7 @@ static int rfc_end(struct mtk_rfc *rfc, int ret)
 	 * would drop DP/DM to Hi-Z and kick the charger back to 5V.
 	 * Only release on disconnect, shutdown, suspend, or power-budget expiry.
 	 */
-	if (ret == -ENOTCONN || ret == -ESHUTDOWN || ret == -EHOSTDOWN ||
-	    ret == -ETIME) {
-		if (ret == -ETIME)
-			rfc->exhausted = true;
+	if (ret == -ENOTCONN || ret == -ESHUTDOWN || ret == -EHOSTDOWN) {
 		if (rfc->authenticated && !rfc_connected(rfc))
 			rfc_reset(rfc);
 		rfc_release(rfc);
@@ -782,9 +785,11 @@ static int rfc_enable_wdt(struct adapter_device *adapter, bool en)
 
 	if (!ret)
 		ret = rfc_watchdog_enable(rfc, en);
-	/* PE5 disables the watchdog after the END voltage request. */
-	if (!ret && !en && !rfc->charging)
-		ret = rfc_release(rfc);
+	/*
+	 * Match stock pca_rfc_enable_wdt: keep DP/DM muxed until detach,
+	 * suspend, or shutdown. Dropping to Hi-Z right after APDO_END causes
+	 * 68W RFC adapters to cut VBUS to 0V for ~25-45s.
+	 */
 	return rfc_end(rfc, ret);
 }
 
@@ -795,8 +800,9 @@ static int rfc_hardreset(struct adapter_device *adapter)
 
 	if (!ret)
 		ret = rfc_reset(rfc);
-	if (!ret)
-		ret = rfc_release(rfc);
+	/* Match stock pca_rfc_send_hardreset: only release if disconnected. */
+	if (!rfc_connected(rfc))
+		rfc_release(rfc);
 	return rfc_end(rfc, ret);
 }
 
@@ -833,21 +839,20 @@ static void rfc_limit_work(struct work_struct *work)
 {
 	struct mtk_rfc *rfc = container_of(to_delayed_work(work),
 					   struct mtk_rfc, limit_work);
-	bool notify = false;
 
 	mutex_lock(&rfc->lock);
 	__pm_stay_awake(rfc->ws);
-	if (rfc->authenticated && time_after_eq(jiffies, rfc->deadline)) {
-		rfc->exhausted = true;
-		notify = true;
-		if (!rfc_connected(rfc))
-			rfc_reset(rfc);
-		rfc_release(rfc);
+	if (rfc->authenticated && rfc->budget_started &&
+	    time_after_eq(jiffies, rfc->deadline) && !rfc->power_throttled) {
+		rfc->power_throttled = true;
+		dev_info(&rfc->client->dev,
+			 "RFC max power duration (%u s) reached, throttling to 70%%\n",
+			 rfc->duration);
+		rfc_set_diag(rfc, "throttle:70pct %uW %us",
+			     rfc->watts, rfc->duration);
 	}
 	__pm_relax(rfc->ws);
 	mutex_unlock(&rfc->lock);
-	if (notify)
-		srcu_notifier_call_chain(&rfc->adapter->evt_nh, TA_DETACH, NULL);
 }
 
 static void rfc_invalidate(struct mtk_rfc *rfc)

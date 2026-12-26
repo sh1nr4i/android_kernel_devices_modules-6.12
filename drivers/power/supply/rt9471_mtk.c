@@ -573,15 +573,18 @@ static int rt9471_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 		/*
 		 * Both mtk_ctd and rt_pd_manager assert ONLINE=1 on Type-C attach,
 		 * and mtk_ctd repeats it after PD negotiation. Avoid toggling
-		 * PHY_MODE_BC11_SET again while BC1.2 is already running or while
-		 * an active SDP/CDP link is established.
+		 * PHY_MODE_BC11_SET or re-running BC1.2 while detection is active
+		 * or a valid port type is already latched (especially DCP, whose
+		 * D+/D- lines may be muxed to the charge pump for RFC).
 		 */
 		if (chip->bc12_en) {
 			mutex_unlock(&chip->lock);
 			return 0;
 		}
 		if (chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_SDP ||
-		    chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_CDP) {
+		    chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_CDP ||
+		    chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
+		    chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID) {
 			mutex_unlock(&chip->lock);
 			return 0;
 		}
@@ -843,6 +846,7 @@ static int rt9471_psy_set_prop(struct power_supply *psy,
 		chip->online = false;
 		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+		chip->psy_desc.type = chip->psy_type;
 		mutex_unlock(&chip->lock);
 		rt9471_enable_chg_type_det(chip->chg_dev, false);
 		if (chip->psy)
@@ -905,6 +909,7 @@ static void rt9471_update_usb_type(struct rt9471_chip *chip)
 		chip->psy_type = POWER_SUPPLY_TYPE_USB;
 		break;
 	}
+	chip->psy_desc.type = chip->psy_type;
 	dev_info(chip->dev, "BC1.2 port_stat=%u -> type=%d usb_type=%d\n",
 		 port_stat, chip->psy_type, chip->psy_usb_type);
 }
@@ -974,10 +979,12 @@ static irqreturn_t rt9471_irq_handler(int irq, void *data)
 	if (!chip->online && ((irqs[0] & BIT(1)) || prev_online)) { /* DETACH / VBUS drop */
 		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+		chip->psy_desc.type = chip->psy_type;
 	} else if ((irqs[0] & BIT(7)) && chip->online && !bc12_done &&
 		   (!prev_online || (irqs[0] & BIT(1)))) { /* VBUS_GD rise or coalesced replug */
 		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+		chip->psy_desc.type = chip->psy_type;
 	}
 	mutex_unlock(&chip->lock);
 

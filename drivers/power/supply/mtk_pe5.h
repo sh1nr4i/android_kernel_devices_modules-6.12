@@ -141,6 +141,7 @@ struct pe50_algo_data {
 	bool is_dvchg_en[PE50_DVCHG_MAX];
 	bool ignore_ibusucpf;
 	bool force_ta_cv;
+	bool pwr_throttled;
 	bool tried_dual_dvchg;
 	bool suspect_ta_cc;
 	struct pe50_ta_auth_data ta_auth_data;

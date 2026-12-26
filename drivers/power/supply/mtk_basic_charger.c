@@ -423,6 +423,19 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 			chr_err("user space force pmic icl %d\n",
 				pdata->input_current_limit);
 		}
+	} else if (is_basic && info->charge_watt_limit >= 68 &&
+		   info->chr_type == POWER_SUPPLY_TYPE_USB_DCP &&
+		   !qc_is_detect &&
+		   (!info->enable_sw_jeita ||
+		    info->sw_jeita.sm == TEMP_T2_TO_T3)) {
+		/* Avoid basic DCP fallback in 68W mode dropping below 15W (3A/3A). */
+		pdata->input_current_limit =
+			max(pdata->input_current_limit, 3000000);
+		pdata->charging_current_limit =
+			max(pdata->charging_current_limit, 3000000);
+		chr_err("user space super fallback pmic icl=%d ichg=%d\n",
+			pdata->input_current_limit,
+			pdata->charging_current_limit);
 	}
 
 	info->mmi.target_usb = pdata->input_current_limit;
@@ -604,10 +617,11 @@ static int do_algorithm(struct mtk_charger *info)
 	struct charger_data *pdata;
 	struct chg_alg_notify notify;
 	bool is_basic = true;
+	bool alg_start_failed = false;
 	bool chg_done = false;
 	bool cs_chg_done = false;
 	int i;
-	int ret, ret2, ret3, ret4;
+	int ret, ret2, ret3, ret4, start_ret;
 	int val = 0;
 	int lst_rnd_alg_idx = info->lst_rnd_alg_idx;
 	int vbat = 0, vbat_cs = 0, ibat_cs = 0;
@@ -795,8 +809,42 @@ static int do_algorithm(struct mtk_charger *info)
 					if (lst_rnd_alg_idx != i && lst_rnd_alg_idx < MAX_ALG_NO)
 						chg_alg_stop_algo(info->alg[lst_rnd_alg_idx]);
 				}
-				chg_alg_start_algo(alg);
+				/*
+				 * Seed clamped basic limits before starting a fast-charge
+				 * algo so plug_out's 100 mA AICR does not stay latched if
+				 * async algo init stops and re-enables CHG1.
+				 */
+				if (ret == (int) ALG_READY &&
+				    !info->cmd_discharging &&
+				    pdata->input_current_limit > 0 &&
+				    pdata->charging_current_limit > 0) {
+					charger_dev_set_input_current(
+						info->chg1_dev,
+						pdata->input_current_limit);
+					charger_dev_set_charging_current(
+						info->chg1_dev,
+						pdata->charging_current_limit);
+					if (info->setting.cv > 0 &&
+					    (info->old_cv == 0 ||
+					     info->old_cv != info->setting.cv)) {
+						charger_dev_set_constant_voltage(
+							info->chg1_dev,
+							info->setting.cv);
+						info->old_cv = info->setting.cv;
+					}
+				}
+				start_ret = chg_alg_start_algo(alg);
 				chr_err("%s: %d, %d.\n", __func__, ret, info->cs_hw_disable);
+				if (start_ret < 0 ||
+				    (ret == (int) ALG_READY &&
+				     chg_alg_is_algo_running(alg) <= 0)) {
+					chr_err("%s: %s start failed(%d), fallback to basic\n",
+						__func__, dev_name(&alg->dev), start_ret);
+					is_basic = true;
+					alg_start_failed = true;
+					info->lst_rnd_alg_idx = -1;
+					break;
+				}
 				if (ret == (int) ALG_RUNNING && info->cschg1_dev && !info->cs_hw_disable) {
 					ret = charger_dev_set_charging_current(info->cschg1_dev, info->cs_cc_now);
 					if (ret < 0)
@@ -883,7 +931,8 @@ static int do_algorithm(struct mtk_charger *info)
 	    pdata->charging_current_limit == 0)
 		charger_dev_enable(info->chg1_dev, false);
 	else {
-		if (!info->enable_hv_charging ||
+		if (alg_start_failed ||
+		    !info->enable_hv_charging ||
 		    info->chr_type == POWER_SUPPLY_TYPE_USB ||
 		    info->chr_type == POWER_SUPPLY_TYPE_USB_CDP) {
 			if (!info->fcnt_schedule_chg)
