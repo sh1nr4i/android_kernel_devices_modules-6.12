@@ -38,6 +38,55 @@
 #include "imgsensor_cfg_table.h"
 #include "imgsensor_sensor_list.h"
 #include "imgsensor_hw.h"
+
+/* Transsion Super Night / AncSDK sensor info sysfs interface */
+static struct device *g_tran_imgsensor_dev;
+static char g_tran_sensor_info[4][32] = { "no", "no", "no", "no" };
+static char g_tran_sensor_sn[2][32];
+
+static const char *tran_imgsensor_map_name(const char *drvname)
+{
+	if (!drvname)
+		return "no";
+	if (!strcmp(drvname, "s5khm6sx_mipi_raw"))
+		return "s5khm6sx_17201842";
+	if (!strcmp(drvname, "s5kgd2sp_mipi_raw"))
+		return "s5kgd2sp_17201766";
+	if (!strcmp(drvname, "gc02m1macro_mipi_raw"))
+		return "gc02m1macro_17201841";
+	if (!strcmp(drvname, "gc02m1_mipi_raw"))
+		return "gc02m1_17201755";
+	return drvname;
+}
+
+static ssize_t tran_imgsensor_info_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	return sysfs_emit(buf,
+			  "BACK_CAMERA=%s\n"
+			  "FRONT_CAMERA=%s\n"
+			  "MAIN2_CAMERA=%s\n"
+			  "MAIN3_CAMERA=%s\n",
+			  g_tran_sensor_info[0],
+			  g_tran_sensor_info[1],
+			  g_tran_sensor_info[2],
+			  g_tran_sensor_info[3]);
+}
+
+static ssize_t tran_imgsensor_sn_show(struct device *dev,
+				      struct device_attribute *attr,
+				      char *buf)
+{
+	return sysfs_emit(buf,
+			  "BACK_CAMERA_SN=%s\n"
+			  "FRONT_CAMERA_SN=%s\n",
+			  g_tran_sensor_sn[0],
+			  g_tran_sensor_sn[1]);
+}
+
+static DEVICE_ATTR(tran_imgsensor_info, 0444, tran_imgsensor_info_show, NULL);
+static DEVICE_ATTR(tran_imgsensor_sn, 0444, tran_imgsensor_sn_show, NULL);
 #include "imgsensor_sensor.h"
 #include "imgsensor_i2c.h"
 #include "imgsensor_proc.h"
@@ -598,6 +647,12 @@ int imgsensor_set_driver(struct IMGSENSOR_SENSOR *psensor)
 					__func__,
 					psensor_inst->sensor_idx,
 					psensor_inst->psensor_list->name);
+					if ((unsigned int)psensor_inst->sensor_idx <
+					    ARRAY_SIZE(g_tran_sensor_info) &&
+					    psensor_inst->psensor_list->name[0])
+						strscpy(g_tran_sensor_info[(unsigned int)psensor_inst->sensor_idx],
+							tran_imgsensor_map_name(psensor_inst->psensor_list->name),
+							sizeof(g_tran_sensor_info[0]));
 					if (psensor->pfunc->SensorSetPlatformInfo)
 						psensor->pfunc->SensorSetPlatformInfo(
 							phw->g_platform_id);
@@ -2463,6 +2518,21 @@ static int imgsensor_probe(struct platform_device *pplatform_device)
 		return -ENODEV;
 	}
 
+	g_tran_imgsensor_dev = device_create(pimgsensor->pclass, NULL, 0, NULL,
+					     "tran_imgsensor");
+	if (IS_ERR(g_tran_imgsensor_dev)) {
+		pr_warn("tran_imgsensor: device_create fail (%ld)\n",
+			PTR_ERR(g_tran_imgsensor_dev));
+		g_tran_imgsensor_dev = NULL;
+	} else {
+		if (device_create_file(g_tran_imgsensor_dev,
+				       &dev_attr_tran_imgsensor_info))
+			pr_warn("tran_imgsensor_info: file_create fail\n");
+		if (device_create_file(g_tran_imgsensor_dev,
+				       &dev_attr_tran_imgsensor_sn))
+			pr_warn("tran_imgsensor_sn: file_create fail\n");
+	}
+
 	phw->common.pplatform_device = pplatform_device;
 
 	imgsensor_hw_init(phw);
@@ -2486,6 +2556,15 @@ static void imgsensor_remove(struct platform_device *pplatform_device)
 	/* Release char driver */
 	cdev_del(pimgsensor->pcdev);
 	unregister_chrdev_region(pimgsensor->dev_no, 1);
+
+	if (g_tran_imgsensor_dev) {
+		device_remove_file(g_tran_imgsensor_dev,
+				   &dev_attr_tran_imgsensor_sn);
+		device_remove_file(g_tran_imgsensor_dev,
+				   &dev_attr_tran_imgsensor_info);
+		device_destroy(pimgsensor->pclass, 0);
+		g_tran_imgsensor_dev = NULL;
+	}
 
 	device_destroy(pimgsensor->pclass, pimgsensor->dev_no);
 	class_destroy(pimgsensor->pclass);
