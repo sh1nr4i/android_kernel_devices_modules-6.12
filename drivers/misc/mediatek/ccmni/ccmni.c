@@ -138,15 +138,24 @@ static int register_tcp_pacing_sysctl(void)
  *}
  */
 
+static inline unsigned long ccmni_steer_rps(unsigned long rps_value)
+{
+	/* Steer modem RX softirq onto Little cores 1..5, off IRQ-heavy CPU0 and Big 6..7. */
+	unsigned long masked = rps_value & 0x3EUL;
+
+	return masked ? masked : rps_value;
+}
+
 void ccmni_set_init_rps(unsigned long rps_value)
 {
-	g_init_rps_value = rps_value;
+	g_init_rps_value = ccmni_steer_rps(rps_value);
 }
 EXPORT_SYMBOL(ccmni_set_init_rps);
 
 void set_ccmni_rps(unsigned long value)
 {
 	int i = 0;
+	unsigned long steered = ccmni_steer_rps(value);
 
 	if (ccmni_ctl_blk == NULL) {
 		pr_info("%s: invalid ctlb\n", __func__);
@@ -155,7 +164,7 @@ void set_ccmni_rps(unsigned long value)
 
 	for (i = 0; i < CCMNI_INTERFACE_NUM; i++) {
 		if (ccmni_ctl_blk->ccmni_inst[i])
-			set_rps_map(ccmni_ctl_blk->ccmni_inst[i]->dev->_rx, value);
+			set_rps_map(ccmni_ctl_blk->ccmni_inst[i]->dev->_rx, steered);
 	}
 }
 EXPORT_SYMBOL(set_ccmni_rps);
@@ -374,6 +383,59 @@ static inline int ccmni_forward_rx(struct ccmni_instance *ccmni,
 }
 
 
+static inline int lynera_is_low_lat_skb(struct sk_buff *skb)
+{
+	const struct iphdr *iph;
+	const struct ipv6hdr *ip6h;
+	const struct md_tag_packet *tag;
+	unsigned int count = 0, max_len, total_len, ihl, packet_type;
+
+	if (unlikely(!skb || skb_headlen(skb) < 1))
+		return 0;
+
+	if ((size_t)(skb->data - skb->head) >= sizeof(struct md_tag_packet)) {
+		tag = (const struct md_tag_packet *)skb->head;
+		if (tag->guard_pattern == MDT_TAG_PATTERN)
+			count = sizeof(tag->info);
+	}
+
+	if (sizeof(struct ccci_header) + count >= 128)
+		return 0;
+	max_len = 128 - sizeof(struct ccci_header) - count;
+	if (skb->len > max_len)
+		return 0;
+
+	packet_type = skb->data[0] & 0xF0;
+	if (packet_type == IPV4_VERSION) {
+		if (skb_headlen(skb) < sizeof(struct iphdr))
+			return 0;
+		iph = (const struct iphdr *)skb->data;
+		ihl = iph->ihl << 2;
+		total_len = ntohs(iph->tot_len);
+		if (ihl < sizeof(struct iphdr) || skb_headlen(skb) < ihl ||
+		    total_len < ihl || total_len > max_len)
+			return 0;
+		/* Skip fragmented IPv4 packets (IP_MF | IP_OFFSET) */
+		if (iph->frag_off & htons(0x3FFF))
+			return 0;
+		if (iph->protocol == IPPROTO_UDP ||
+		    iph->protocol == IPPROTO_ICMP)
+			return 1;
+	} else if (packet_type == IPV6_VERSION) {
+		if (skb_headlen(skb) < sizeof(struct ipv6hdr))
+			return 0;
+		ip6h = (const struct ipv6hdr *)skb->data;
+		total_len = sizeof(struct ipv6hdr) + ntohs(ip6h->payload_len);
+		if (total_len > max_len)
+			return 0;
+		if (ip6h->nexthdr == IPPROTO_UDP ||
+		    ip6h->nexthdr == IPPROTO_ICMPV6)
+			return 1;
+	}
+
+	return 0;
+}
+
 /********************netdev register function********************/
 static u16 ccmni_select_queue(struct net_device *dev, struct sk_buff *skb,
 	struct net_device *sb_dev/*, select_queue_fallback_t fallback */)
@@ -392,12 +454,12 @@ static u16 ccmni_select_queue(struct net_device *dev, struct sk_buff *skb,
 		if (skb->mark & APP_VIP_MARK) {
 			ret = MD_HW_HIGH_Q; /* highest priority */
 		} else if (skb->mark & APP_VIP_MARK2) {
-			if (is_ack_skb(skb))
+			if (is_ack_skb(skb) || lynera_is_low_lat_skb(skb))
 				ret = MD_HW_HIGH_Q;
 			else
 				ret = MD_HW_MEDIUM_Q;
 		} else if (ccmni->ack_prio_en) {
-			if (is_ack_skb(skb))
+			if (is_ack_skb(skb) || lynera_is_low_lat_skb(skb))
 				ret = MD_HW_HIGH_Q;
 			else
 				ret = MD_HW_NORMAL_Q;
@@ -520,9 +582,9 @@ static int ccmni_open(struct net_device *dev)
 		atomic_set(&ccmni_tmp->usage, usage_cnt);
 	}
 	if (g_init_rps_value)
-		set_rps_map(dev->_rx, g_init_rps_value);
+		set_rps_map(dev->_rx, ccmni_steer_rps(g_init_rps_value));
 	else
-		set_rps_map(dev->_rx, 0x0F);
+		set_rps_map(dev->_rx, 0x3E);
 	queue_delayed_work(ccmni->worker,
 				&ccmni->pkt_queue_work,
 				msecs_to_jiffies(500));
@@ -532,7 +594,7 @@ static int ccmni_open(struct net_device *dev)
 		dev->name, atomic_read(&ccmni->usage),
 		atomic_read(&ccmni_tmp->usage),
 		ccmni_ctl_blk->ccci_cfg->md_ability,
-		dev->features, gro_flush_timer, ccmni->flt_cnt, g_init_rps_value? g_init_rps_value: 0x0F);
+		dev->features, gro_flush_timer, ccmni->flt_cnt, g_init_rps_value ? ccmni_steer_rps(g_init_rps_value) : 0x3E);
 
 	return 0;
 }

@@ -1027,7 +1027,8 @@ static int rt1711_tcpc_deinit(struct tcpc_device *tcpc)
 	rt1711_i2c_write8(tcpc, RT1711H_REG_SWRESET, 1);
 	chip->is_deinit = true;
 #if IS_ENABLED(CONFIG_RT_REGMAP)
-	rt_regmap_cache_reload(chip->m_dev);
+	if (system_state == SYSTEM_RUNNING)
+		rt_regmap_cache_reload(chip->m_dev);
 #endif /* CONFIG_RT_REGMAP */
 
 	return 0;

@@ -330,7 +330,7 @@ static void tran_parse_dt(struct device_node *np)
 
 	ret = of_property_read_u32(np, "supplier-num", &supplier_num);
 	if (ret < 0) {
-		tran_err("supplier-num: can not find!\n");
+		tran_info("supplier-num: not specified\n");
 		return;
 	}
 

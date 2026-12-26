@@ -76,6 +76,9 @@ static int mtk_pwm_ir_tx(struct rc_dev *rcdev, unsigned int *txbuf,
 	if (count == 0)
 		return 0;
 
+	if (!pwm_ir->carrier || !pwm_ir->cycle)
+		return -EINVAL;
+
 	// pwm_ir.cycle: whole cycle,  pwm_ir.duty_cycle: high period
 	h_l_period = (int)DIV_ROUND_CLOSEST_ULL(IRTX_PWM_CLOCK,
 			pwm_ir->carrier*pwm_ir->cycle);
@@ -85,6 +88,9 @@ static int mtk_pwm_ir_tx(struct rc_dev *rcdev, unsigned int *txbuf,
 		(int)(DIV_ROUND_CLOSEST_ULL((u64)(txbuf[i])*pwm_ir->carrier,
 		(u32)(NSEC_PER_SEC/1000))) * pwm_ir->cycle;
 	}
+
+	if (buf_size <= 0)
+		return 0;
 
 	buf_size = ALIGN(buf_size, BITS_PER_BYTE * sizeof(unsigned int));
 	/* Calculate total time in us, buf_size is bit size here */
@@ -170,7 +176,7 @@ static int mtk_pwm_ir_tx(struct rc_dev *rcdev, unsigned int *txbuf,
 	ret = pwm_set_spec_config(&irtx_pwm_config);
 	if (ret < 0) {
 		pr_err("pwm_set_spec_config fail, ret: %d\n", ret);
-		goto exit_free;
+		goto exit_disable;
 	}
 
 	usleep_range(total_time, total_time + 100);
@@ -178,17 +184,21 @@ static int mtk_pwm_ir_tx(struct rc_dev *rcdev, unsigned int *txbuf,
 	pr_info("[IRTX] done, clean up\n");
 	mt_pwm_disable(irtx_pwm_config.pwm_no, irtx_pwm_config.pmic_pad);
 
+	ret = count;
+
+exit_disable:
 	if (pwm_ir->regulator != NULL) {
 		if (regulator_enabled && regulator_is_enabled(pwm_ir->regulator)) {
-			ret = regulator_disable(pwm_ir->regulator);
-			if (ret < 0) {
+			int reg_ret = regulator_disable(pwm_ir->regulator);
+
+			if (reg_ret < 0) {
 				pr_err("%s:%d regulator_disable fail!\n",
 					__func__, __LINE__);
-				goto exit_free;
+				if (ret >= 0)
+					ret = reg_ret;
 			}
 		}
 	}
-	ret = count;
 
 exit_free:
 	dma_free_coherent(&pwm_ir->pdev->dev, buf_size, wave_vir, wave_phy);
@@ -226,14 +236,22 @@ static int mtk_pwm_ir_probe(struct platform_device *pdev)
 	int rc;
 	const char *pwm_str = NULL;
 
-	pwm_ir = devm_kmalloc(&pdev->dev, sizeof(*pwm_ir), GFP_KERNEL);
+	pwm_ir = devm_kzalloc(&pdev->dev, sizeof(*pwm_ir), GFP_KERNEL);
 	if (!pwm_ir)
 		return -ENOMEM;
 
-	of_property_read_u32(pdev->dev.of_node, "pwm-ch",
-		&pwm_ir->pwm_ch);
-	of_property_read_u32(pdev->dev.of_node, "pwm-data-invert",
-		&pwm_ir->pwm_data_invert);
+	pwm_ir->carrier = 38000;
+	pwm_ir->cycle = 3;
+	pwm_ir->duty_cycle = 1;
+
+	if (of_property_read_u32(pdev->dev.of_node, "pwm-ch",
+		&pwm_ir->pwm_ch))
+		of_property_read_u32(pdev->dev.of_node, "pwm_ch",
+			&pwm_ir->pwm_ch);
+	if (of_property_read_u32(pdev->dev.of_node, "pwm-data-invert",
+		&pwm_ir->pwm_data_invert))
+		of_property_read_u32(pdev->dev.of_node, "pwm_data_invert",
+			&pwm_ir->pwm_data_invert);
 	if (of_property_read_string(pdev->dev.of_node, "pwm-supply",
 		&pwm_str)) {
 		pr_info("Could not get pwm-supply property form dts");

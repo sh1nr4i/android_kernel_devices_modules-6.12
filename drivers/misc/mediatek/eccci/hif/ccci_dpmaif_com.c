@@ -1557,6 +1557,14 @@ static int dpmaif_rxq_irq_init(struct dpmaif_rx_queue *rxq)
 			"[%s] error: irq_set_irq_wake(%d) fail -> %d\n",
 			__func__, rxq->irq_id, ret);
 
+	if (nr_cpu_ids >= 8 && cpu_online(1)) {
+		int aff_ret = irq_set_affinity(rxq->irq_id, cpumask_of(1));
+
+		CCCI_NORMAL_LOG(0, TAG,
+			"[%s] lynera: DPMAIF_AP_RX%d irq=%d affinity->cpu1 ret=%d\n",
+			__func__, rxq->index, rxq->irq_id, aff_ret);
+	}
+
 	atomic_set(&rxq->irq_enabled, 1);
 
 	dpmaif_disable_rxq_irq(rxq);
@@ -1587,6 +1595,18 @@ static int dpmaif_rxq_sw_init(struct dpmaif_rx_queue *rxq)
 
 	rxq->rxq_push_thread = kthread_run(dpmaif_rxq_push_thread,
 			rxq, "dpmaif_rxq%d_push", rxq->index);
+	if (!IS_ERR(rxq->rxq_push_thread)) {
+		sched_set_fifo_low(rxq->rxq_push_thread);
+		if (nr_cpu_ids >= 8) {
+			struct cpumask tmask;
+			int c;
+
+			cpumask_clear(&tmask);
+			for (c = 1; c < 6; c++)
+				cpumask_set_cpu(c, &tmask);
+			set_cpus_allowed_ptr(rxq->rxq_push_thread, &tmask);
+		}
+	}
 
 	return 0;
 }
