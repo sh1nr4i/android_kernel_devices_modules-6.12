@@ -1666,3 +1666,16 @@ unsigned int disp_ccorr_bypass_info(struct mtk_drm_crtc *mtk_crtc)
 
 	return ccorr_data->primary_data->relay_state != 0 ? 1 : 0;
 }
+
+int disp_ccorr_wait_irq_510(struct mtk_ddp_comp *comp, int *irq_val)
+{
+	struct mtk_disp_ccorr *ccorr_data = comp_to_ccorr(comp);
+	struct mtk_disp_ccorr_primary *primary_data = ccorr_data->primary_data;
+	int ret;
+
+	atomic_set(&primary_data->ccorr_is_init_valid, 1);
+	ret = disp_ccorr_wait_irq(comp);
+	if (irq_val)
+		*irq_val = 0;
+	return ret;
+}

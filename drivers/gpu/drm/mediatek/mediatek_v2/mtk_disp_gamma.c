@@ -1688,3 +1688,11 @@ unsigned int disp_gamma_bypass_info(struct mtk_drm_crtc *mtk_crtc)
 
 	return gamma_data->primary_data->relay_state != 0 ? 1 : 0;
 }
+
+void disp_gamma_bypass_510(struct mtk_ddp_comp *comp, int bypass,
+			   struct cmdq_pkt *handle)
+{
+	if (!comp || !handle)
+		return;
+	disp_gamma_bypass(comp, bypass, PQ_FEATURE_DEFAULT, handle);
+}

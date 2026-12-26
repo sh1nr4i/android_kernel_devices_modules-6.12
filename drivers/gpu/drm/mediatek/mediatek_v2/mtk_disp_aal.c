@@ -17,6 +17,7 @@
 #include <linux/sched.h>
 #include <linux/vmalloc.h>
 #include <uapi/linux/sched/types.h>
+#include <drm/drm_file.h>
 
 #ifndef DRM_CMDQ_DISABLE
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
@@ -1918,6 +1919,17 @@ static int disp_aal_write_129bin_dre_to_reg(struct mtk_ddp_comp *comp,
 	return 0;
 }
 
+static bool aal_has_nonzero_ints(const int *arr, int count)
+{
+	int i;
+
+	for (i = 0; i < count; i++) {
+		if (arr[i] != 0)
+			return true;
+	}
+	return false;
+}
+
 static int disp_aal_write_dre_to_reg(struct mtk_ddp_comp *comp,
 	struct cmdq_pkt *handle, const struct DISP_AAL_PARAM *param)
 {
@@ -1946,6 +1958,11 @@ static int disp_aal_write_dre_to_reg(struct mtk_ddp_comp *comp,
 		disp_aal_write_129bin_dre_to_reg(comp, handle, param);
 	} else {
 		gain = param->DREGainFltStatus;
+		if (!aal_has_nonzero_ints(gain, AAL_DRE_POINT_NUM)) {
+			cmdq_pkt_write(handle, comp->cmdq_base,
+				comp->regs_pa + dre_mapping_00, 1 << 4, 1 << 4);
+			return 0;
+		}
 		if (priv->data->mmsys_id == MMSYS_MT6768 ||
 			priv->data->mmsys_id == MMSYS_MT6765 ||
 			priv->data->mmsys_id == MMSYS_MT6761) {
@@ -2046,6 +2063,9 @@ static int disp_aal_write_cabc_to_reg(struct mtk_ddp_comp *comp,
 		pr_notice("mtk_cabc_no_support is true\n");
 		return 0;
 	}
+	if (param->cabc_fltgain_force <= 0 ||
+	    !aal_has_nonzero_ints(param->cabc_gainlmt, 33))
+		return 0;
 	if (priv->data->mmsys_id == MMSYS_MT6768 ||
 		priv->data->mmsys_id == MMSYS_MT6765 ||
 		priv->data->mmsys_id == MMSYS_MT6761)
@@ -4124,4 +4144,440 @@ unsigned int disp_aal_bypass_info(struct mtk_drm_crtc *mtk_crtc)
 	aal_data = comp_to_aal(comp);
 
 	return aal_data->primary_data->relay_state != 0 ? 1 : 0;
+}
+
+/*
+ * Android 12/14 (5.10) direct DRM ioctl compatibility shim for
+ * /vendor/lib64/mt6789/libaalservice.so (DRM_COMMAND_BASE + 0x30..0x35).
+ */
+#define DRM_IOCTL_MTK_AAL_INIT_REG_510		0xc1246470U
+#define DRM_IOCTL_MTK_AAL_GET_HIST_510		0xc2d06471U
+#define DRM_IOCTL_MTK_AAL_SET_PARAM_510		0xc1206472U
+#define DRM_IOCTL_MTK_AAL_EVENTCTL_510		0xc0046473U
+#define DRM_IOCTL_MTK_AAL_INIT_DRE30_510	0xc0086474U
+#define DRM_IOCTL_MTK_AAL_GET_SIZE_510		0xc00c6475U
+
+struct DISP_AAL_DISPLAY_SIZE_510 {
+	int width;
+	int height;
+	u8 isdualpipe;
+	u8 pad[3];
+};
+
+struct DISP_AAL_INITREG_510 {
+	int dre_map_bypass;
+	int cabc_gainlmt[33];
+	int dre30_regs[39];
+};
+
+struct DISP_AAL_HIST_510 {
+	unsigned int serviceFlags;
+	int backlight;
+	int aal0_colorHist;
+	int aal1_colorHist;
+	unsigned int aal0_maxHist[AAL_HIST_BIN];
+	unsigned int aal1_maxHist[AAL_HIST_BIN];
+	int requestPartial;
+	unsigned int pad_dre30;
+	unsigned long long dre30_hist;
+	unsigned int panel_type;
+	int essStrengthIndex;
+	int ess_enable;
+	int dre_enable;
+	unsigned int aal0_yHist[AAL_HIST_BIN];
+	unsigned int aal1_yHist[AAL_HIST_BIN];
+	unsigned int MaxHis_denominator_pipe0[AAL_DRE_BLK_NUM];
+	unsigned int MaxHis_denominator_pipe1[AAL_DRE_BLK_NUM];
+	int srcWidth;
+	int srcHeight;
+	int pipeLineNum;
+	unsigned int fps;
+};
+
+struct DISP_AAL_PARAM_510 {
+	int DREGainFltStatus[AAL_DRE_POINT_NUM];
+	int cabc_fltgain_force;
+	int cabc_gainlmt[33];
+	int FinalBacklight;
+	int allowPartial;
+	int silky_bright_flag;
+	int refreshLatency;
+	unsigned int silky_bright_gain[3];
+	unsigned long long dre30_gain;
+};
+
+_Static_assert(sizeof(struct DISP_AAL_DISPLAY_SIZE_510) == 0x0c,
+	       "DISP_AAL_DISPLAY_SIZE_510 size");
+_Static_assert(sizeof(struct DISP_AAL_INITREG_510) == 0x124,
+	       "DISP_AAL_INITREG_510 size");
+_Static_assert(sizeof(struct DISP_AAL_HIST_510) == 0x2d0,
+	       "DISP_AAL_HIST_510 size");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, aal0_maxHist) == 0x10,
+	       "DISP_AAL_HIST_510 aal0_maxHist");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, aal1_maxHist) == 0x94,
+	       "DISP_AAL_HIST_510 aal1_maxHist");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, requestPartial) == 0x118,
+	       "DISP_AAL_HIST_510 requestPartial");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, panel_type) == 0x128,
+	       "DISP_AAL_HIST_510 panel_type");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, essStrengthIndex) == 0x12c,
+	       "DISP_AAL_HIST_510 essStrengthIndex");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, ess_enable) == 0x130,
+	       "DISP_AAL_HIST_510 ess_enable");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, dre_enable) == 0x134,
+	       "DISP_AAL_HIST_510 dre_enable");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, aal0_yHist) == 0x138,
+	       "DISP_AAL_HIST_510 aal0_yHist");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, aal1_yHist) == 0x1bc,
+	       "DISP_AAL_HIST_510 aal1_yHist");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, MaxHis_denominator_pipe0) == 0x240,
+	       "DISP_AAL_HIST_510 MaxHis_denominator_pipe0");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, MaxHis_denominator_pipe1) == 0x280,
+	       "DISP_AAL_HIST_510 MaxHis_denominator_pipe1");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, srcWidth) == 0x2c0,
+	       "DISP_AAL_HIST_510 srcWidth");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, srcHeight) == 0x2c4,
+	       "DISP_AAL_HIST_510 srcHeight");
+_Static_assert(offsetof(struct DISP_AAL_HIST_510, pipeLineNum) == 0x2c8,
+	       "DISP_AAL_HIST_510 pipeLineNum");
+_Static_assert(sizeof(struct DISP_AAL_PARAM_510) == 0x120,
+	       "DISP_AAL_PARAM_510 size");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, cabc_fltgain_force) == 0x74,
+	       "DISP_AAL_PARAM_510 cabc_fltgain_force");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, cabc_gainlmt) == 0x78,
+	       "DISP_AAL_PARAM_510 cabc_gainlmt");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, FinalBacklight) == 0xfc,
+	       "DISP_AAL_PARAM_510 FinalBacklight");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, allowPartial) == 0x100,
+	       "DISP_AAL_PARAM_510 allowPartial");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, silky_bright_flag) == 0x104,
+	       "DISP_AAL_PARAM_510 silky_bright_flag");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, refreshLatency) == 0x108,
+	       "DISP_AAL_PARAM_510 refreshLatency");
+_Static_assert(offsetof(struct DISP_AAL_PARAM_510, dre30_gain) == 0x118,
+	       "DISP_AAL_PARAM_510 dre30_gain");
+
+static void aal_510_cmdq_cb(struct cmdq_cb_data data)
+{
+	struct mtk_cmdq_cb_data *cb_data = data.data;
+
+	if (cb_data) {
+		if (cb_data->cmdq_handle)
+			cmdq_pkt_destroy(cb_data->cmdq_handle);
+		kfree(cb_data);
+	}
+}
+
+static struct mtk_ddp_comp *aal_510_get_comp(struct drm_device *dev,
+					     struct drm_crtc **crtc_out,
+					     int *err_out)
+{
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	struct mtk_ddp_comp *comp;
+	struct mtk_disp_aal *aal_data;
+
+	drm_for_each_crtc(crtc, dev) {
+		if (drm_crtc_index(crtc) != 0)
+			continue;
+		mtk_crtc = to_mtk_crtc(crtc);
+		if (!mtk_crtc || !mtk_crtc->pq_data ||
+		    atomic_read(&mtk_crtc->pq_data->pipe_info_filled) != 1) {
+			*err_out = -EAGAIN;
+			return NULL;
+		}
+		comp = mtk_ddp_comp_sel_in_cur_crtc_path(mtk_crtc,
+							 MTK_DISP_AAL, 0);
+		if (!comp) {
+			*err_out = -ENODEV;
+			return NULL;
+		}
+		aal_data = comp_to_aal(comp);
+		if (!aal_data || !aal_data->primary_data ||
+		    !aal_data->primary_data->aal_fo ||
+		    !aal_data->primary_data->aal_fo->mtk_aal_support) {
+			*err_out = -ENODEV;
+			return NULL;
+		}
+		*crtc_out = crtc;
+		*err_out = 0;
+		return comp;
+	}
+	*err_out = -ENODEV;
+	return NULL;
+}
+
+static int aal_510_exec_frame_cfg(struct drm_crtc *crtc,
+				  struct mtk_ddp_comp *comp,
+				  unsigned int pq_cmd, void *kdata,
+				  unsigned int ksize)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	struct mtk_disp_aal *aal_data = comp_to_aal(comp);
+	struct cmdq_client *client = mtk_crtc->gce_obj.client[CLIENT_CFG];
+	struct cmdq_pkt *pkt;
+	struct mtk_cmdq_cb_data *cb_data;
+	int ret;
+
+	if (!mtk_crtc->enabled || !client) {
+		if (pq_cmd == PQ_AAL_INIT_REG) {
+			memcpy(&aal_data->primary_data->init_regs, kdata,
+			       sizeof(aal_data->primary_data->init_regs));
+			atomic_set(&aal_data->primary_data->is_init_regs_valid, 1);
+		}
+		return 0;
+	}
+
+	pkt = cmdq_pkt_create(client);
+	if (!pkt)
+		return -ENOMEM;
+
+	mtk_vidle_user_power_keep_by_gce(DISP_VIDLE_USER_DISP_CMDQ, pkt,
+					 mtk_get_gpr(mtk_crtc, pkt));
+	if (mtk_crtc_with_sub_path(crtc, mtk_crtc->ddp_mode))
+		mtk_crtc_wait_frame_done(mtk_crtc, pkt, DDP_SECOND_PATH, 0);
+	else
+		mtk_crtc_wait_frame_done(mtk_crtc, pkt, DDP_FIRST_PATH, 0);
+
+	ret = disp_aal_frame_config(comp, pkt, pq_cmd, kdata, ksize);
+	mtk_vidle_user_power_release_by_gce(DISP_VIDLE_USER_DISP_CMDQ, pkt);
+	if (ret < 0) {
+		cmdq_pkt_destroy(pkt);
+		return ret;
+	}
+
+	cb_data = kzalloc(sizeof(*cb_data), GFP_KERNEL);
+	if (!cb_data) {
+		cmdq_pkt_destroy(pkt);
+		return -ENOMEM;
+	}
+	cb_data->crtc = crtc;
+	cb_data->cmdq_handle = pkt;
+
+	DDP_MUTEX_LOCK_CONDITION(&mtk_crtc->lock, __func__, __LINE__, false);
+	if (!mtk_crtc->enabled) {
+		cmdq_pkt_destroy(pkt);
+		kfree(cb_data);
+		DDP_MUTEX_UNLOCK_CONDITION(&mtk_crtc->lock, __func__, __LINE__, false);
+		return 0;
+	}
+
+	mtk_drm_idlemgr_kick(__func__, crtc, false);
+	mtk_vidle_user_power_keep(DISP_VIDLE_USER_CRTC);
+	if (cmdq_pkt_flush_threaded(pkt, aal_510_cmdq_cb, cb_data) < 0) {
+		kfree(cb_data);
+		ret = -EIO;
+	} else if (!mtk_drm_use_retrigger(priv)) {
+		mtk_crtc_check_trigger(mtk_crtc,
+				       mtk_crtc->msync2.msync_frame_status,
+				       false);
+	}
+	mtk_vidle_user_power_release(DISP_VIDLE_USER_CRTC);
+	DDP_MUTEX_UNLOCK_CONDITION(&mtk_crtc->lock, __func__, __LINE__, false);
+	return ret;
+}
+
+static int aal_510_get_hist(struct mtk_ddp_comp *comp, void __user *argp)
+{
+	struct mtk_disp_aal *aal_data = comp_to_aal(comp);
+	struct mtk_disp_aal_primary *pdata = aal_data->primary_data;
+	struct DISP_AAL_HIST *kh;
+	struct DISP_AAL_HIST_510 *u510;
+	unsigned long flags;
+	int ret = 0;
+
+	if (comp->mtk_crtc->is_dual_pipe) {
+		struct mtk_disp_aal *aal1_data = comp_to_aal(aal_data->companion);
+
+		ret = wait_event_interruptible(pdata->hist_wq,
+			atomic_read(&aal_data->hist_available) == 1 &&
+			atomic_read(&aal1_data->hist_available) == 1 &&
+			comp->mtk_crtc->enabled &&
+			!atomic_read(&pdata->should_stop));
+	} else {
+		ret = wait_event_interruptible(pdata->hist_wq,
+			atomic_read(&aal_data->hist_available) == 1 &&
+			comp->mtk_crtc->enabled &&
+			!atomic_read(&pdata->should_stop));
+	}
+	if (ret)
+		return ret;
+
+	u510 = kzalloc(sizeof(*u510), GFP_KERNEL);
+	if (!u510)
+		return -ENOMEM;
+
+	spin_lock_irqsave(&pdata->hist_lock, flags);
+	kh = &pdata->hist;
+	kh->panel_type = atomic_read(&pdata->panel_type);
+	kh->essStrengthIndex = pdata->ess_level;
+	kh->ess_enable = pdata->ess_en;
+	kh->dre_enable = pdata->dre_en;
+	kh->fps = pdata->fps;
+	if (comp->mtk_crtc->is_dual_pipe) {
+		kh->pipeLineNum = 2;
+		kh->srcWidth = pdata->dual_size.width;
+		kh->srcHeight = pdata->dual_size.height;
+	} else {
+		kh->pipeLineNum = 1;
+		kh->srcWidth = pdata->size.width;
+		kh->srcHeight = pdata->size.height;
+	}
+	if (atomic_read(&pdata->hal_force_update) == 1) {
+		kh->serviceFlags |= AAL_SERVICE_FORCE_UPDATE;
+		atomic_set(&pdata->hal_force_update, 0);
+	}
+
+	u510->serviceFlags = kh->serviceFlags;
+	u510->backlight = kh->backlight;
+	u510->aal0_colorHist = kh->aal0_colorHist;
+	u510->aal1_colorHist = kh->aal1_colorHist;
+	memcpy(u510->aal0_maxHist, kh->aal0_maxHist, sizeof(u510->aal0_maxHist));
+	memcpy(u510->aal1_maxHist, kh->aal1_maxHist, sizeof(u510->aal1_maxHist));
+	u510->requestPartial = kh->requestPartial;
+	u510->panel_type = kh->panel_type;
+	u510->essStrengthIndex = kh->essStrengthIndex;
+	u510->ess_enable = kh->ess_enable;
+	u510->dre_enable = kh->dre_enable;
+	memcpy(u510->aal0_yHist, kh->aal0_yHist, sizeof(u510->aal0_yHist));
+	memcpy(u510->aal1_yHist, kh->aal1_yHist, sizeof(u510->aal1_yHist));
+	memcpy(u510->MaxHis_denominator_pipe0, kh->MaxHis_denominator_pipe0,
+	       sizeof(u510->MaxHis_denominator_pipe0));
+	memcpy(u510->MaxHis_denominator_pipe1, kh->MaxHis_denominator_pipe1,
+	       sizeof(u510->MaxHis_denominator_pipe1));
+	u510->srcWidth = kh->srcWidth;
+	u510->srcHeight = kh->srcHeight;
+	u510->pipeLineNum = kh->pipeLineNum;
+	u510->fps = kh->fps;
+	kh->serviceFlags = 0;
+	spin_unlock_irqrestore(&pdata->hist_lock, flags);
+
+	atomic_set(&aal_data->hist_available, 0);
+	atomic_set(&aal_data->dre20_hist_is_ready, 0);
+	if (comp->mtk_crtc->is_dual_pipe) {
+		struct mtk_disp_aal *aal1_data = comp_to_aal(aal_data->companion);
+
+		atomic_set(&aal1_data->hist_available, 0);
+		atomic_set(&aal1_data->dre20_hist_is_ready, 0);
+	}
+	atomic_set(&pdata->force_event_en, 0);
+
+	if (copy_to_user(argp, u510, sizeof(*u510)))
+		ret = -EFAULT;
+	kfree(u510);
+	return ret;
+}
+
+int mtk_aal_ioctl_510(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct drm_file *file_priv = file->private_data;
+	struct drm_device *dev = file_priv->minor->dev;
+	struct drm_crtc *crtc = NULL;
+	struct mtk_ddp_comp *comp;
+	void __user *argp = (void __user *)arg;
+	int err = 0;
+
+	comp = aal_510_get_comp(dev, &crtc, &err);
+	if (!comp)
+		return err;
+
+	switch (cmd) {
+	case DRM_IOCTL_MTK_AAL_INIT_REG_510: {
+		struct DISP_AAL_INITREG_510 u510;
+		struct DISP_AAL_INITREG k612;
+		struct mtk_disp_aal_primary *pdata = comp_to_aal(comp)->primary_data;
+		bool has_cabc_tbl;
+
+		if (copy_from_user(&u510, argp, sizeof(u510)))
+			return -EFAULT;
+		has_cabc_tbl = aal_has_nonzero_ints(u510.cabc_gainlmt, 33);
+		memset(&k612, 0, sizeof(k612));
+		k612.dre_map_bypass = u510.dre_map_bypass;
+		memcpy(k612.cabc_gainlmt, u510.cabc_gainlmt,
+		       sizeof(k612.cabc_gainlmt));
+		if (!has_cabc_tbl) {
+			memcpy(&pdata->init_regs, &k612, sizeof(pdata->init_regs));
+			atomic_set(&pdata->is_init_regs_valid, 1);
+			return 0;
+		}
+		return aal_510_exec_frame_cfg(crtc, comp, PQ_AAL_INIT_REG,
+					      &k612, sizeof(k612));
+	}
+	case DRM_IOCTL_MTK_AAL_GET_HIST_510:
+		return aal_510_get_hist(comp, argp);
+	case DRM_IOCTL_MTK_AAL_SET_PARAM_510: {
+		struct DISP_AAL_PARAM_510 u510;
+		struct DISP_AAL_PARAM k612;
+		struct mtk_disp_aal_primary *pdata = comp_to_aal(comp)->primary_data;
+		bool has_dre, has_cabc_tbl, cabc_ok;
+
+		if (copy_from_user(&u510, argp, sizeof(u510)))
+			return -EFAULT;
+		memset(&k612, 0, sizeof(k612));
+		memcpy(k612.DREGainFltStatus, u510.DREGainFltStatus,
+		       sizeof(k612.DREGainFltStatus));
+		k612.cabc_fltgain_force = u510.cabc_fltgain_force;
+		memcpy(k612.cabc_gainlmt, u510.cabc_gainlmt,
+		       sizeof(k612.cabc_gainlmt));
+		has_dre = aal_has_nonzero_ints(k612.DREGainFltStatus, AAL_DRE_POINT_NUM);
+		has_cabc_tbl = aal_has_nonzero_ints(k612.cabc_gainlmt, 33);
+		if (!has_cabc_tbl && atomic_read(&pdata->is_init_regs_valid) == 1 &&
+		    aal_has_nonzero_ints(pdata->init_regs.cabc_gainlmt, 33)) {
+			memcpy(k612.cabc_gainlmt, pdata->init_regs.cabc_gainlmt,
+			       sizeof(k612.cabc_gainlmt));
+			has_cabc_tbl = true;
+		}
+		cabc_ok = (k612.cabc_fltgain_force > 0 && has_cabc_tbl);
+		k612.FinalBacklight = u510.FinalBacklight;
+		k612.allowPartial = u510.allowPartial;
+		k612.silky_bright_flag = u510.silky_bright_flag;
+		k612.refreshLatency = u510.refreshLatency;
+		k612.dre30_gain = u510.dre30_gain;
+		k612.global_curve_trigger = has_dre;
+		k612.cabc_trigger = cabc_ok;
+		if (!has_dre && !cabc_ok) {
+			atomic_set(&pdata->allowPartial, k612.allowPartial);
+			return 0;
+		}
+		return aal_510_exec_frame_cfg(crtc, comp, PQ_AAL_SET_PARAM,
+					      &k612, sizeof(k612));
+	}
+	case DRM_IOCTL_MTK_AAL_EVENTCTL_510: {
+		unsigned int events = 0;
+
+		if (copy_from_user(&events, argp, sizeof(events)))
+			return -EFAULT;
+		return disp_aal_act_eventctl(comp, &events);
+	}
+	case DRM_IOCTL_MTK_AAL_INIT_DRE30_510: {
+		struct mtk_disp_aal *aal_data = comp_to_aal(comp);
+		u64 dre_ptr = 0;
+
+		if (copy_from_user(&dre_ptr, argp, sizeof(dre_ptr)))
+			return -EFAULT;
+		if (!aal_data->primary_data->aal_fo->mtk_dre30_support)
+			return 0;
+		return disp_aal_act_init_dre30(comp, &dre_ptr);
+	}
+	case DRM_IOCTL_MTK_AAL_GET_SIZE_510: {
+		struct DISP_AAL_DISPLAY_SIZE k612;
+		struct DISP_AAL_DISPLAY_SIZE_510 u510;
+		int ret;
+
+		memset(&k612, 0, sizeof(k612));
+		ret = disp_aal_act_get_size(comp, &k612);
+		if (ret)
+			return ret;
+		memset(&u510, 0, sizeof(u510));
+		u510.width = k612.width;
+		u510.height = k612.height;
+		u510.isdualpipe = k612.isdualpipe ? 1 : 0;
+		if (copy_to_user(argp, &u510, sizeof(u510)))
+			return -EFAULT;
+		return 0;
+	}
+	default:
+		return -EINVAL;
+	}
 }

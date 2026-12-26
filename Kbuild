@@ -355,6 +355,7 @@ ged-y := \
     drivers/gpu/mediatek/ged/src/ged_dcs.o \
     drivers/gpu/mediatek/ged/src/ged_debugFS.o \
     drivers/gpu/mediatek/ged/src/ged_sync.o
+$(foreach obj,$(ged-y),$(eval CFLAGS_$(obj) += -DCONFIG_MTK_GPU_LEGACY=1))
 
 obj-m += mediatek-drm.o
 mediatek-drm-y := \
@@ -435,6 +436,9 @@ mediatek-drm-y := \
     drivers/gpu/drm/mediatek/mediatek_v2/mtk_dvo.o \
     drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi_lpc.o \
     drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_dbgtp.o
+CFLAGS_drivers/gpu/drm/mediatek/mediatek_v2/mtk_layering_rule.o += -DCONFIG_INTERCONNECT_MTK_MMQOS_COMMON=1
+CFLAGS_drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_pmqos.o += -DCONFIG_INTERCONNECT_MTK_MMQOS_COMMON=1
+CFLAGS_drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_crtc.o += -DCONFIG_INTERCONNECT_MTK_MMQOS_COMMON=1
 
 # 8. Trustonic MobiCore TEE (510a) for /data FBE Decryption & Keymaster
 ccflags-y += -DNDEBUG -I$(DM)/drivers/tee/gud/510/MobiCoreDriver -I$(DM)/drivers/tee/gud/510/MobiCoreDriver/public -DCONFIG_TRUSTONIC_TEE_SUPPORT=1 -DCONFIG_TRUSTONIC_TEE_VERSION=\"510\"
@@ -648,7 +652,7 @@ CFLAGS_drivers/misc/mediatek/mtk-interconnect/core.o := -DCONFIG_INTERCONNECT_MT
 
 obj-m += thermal_interface.o
 thermal_interface-y := drivers/thermal/mediatek/thermal_interface.o
-CFLAGS_drivers/thermal/mediatek/thermal_interface.o := -DCONFIG_MTK_DVFSRC_HELPER=1 -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK=1
+CFLAGS_drivers/thermal/mediatek/thermal_interface.o := -DCONFIG_MTK_DVFSRC_HELPER=1 -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK=1 -DCONFIG_MTK_DRAMC=1
 
 obj-m += thermal_trace.o
 thermal_trace-y := drivers/thermal/mediatek/thermal_trace.o

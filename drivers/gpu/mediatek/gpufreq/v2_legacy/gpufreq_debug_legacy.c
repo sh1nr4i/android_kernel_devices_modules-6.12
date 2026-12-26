@@ -361,6 +361,15 @@ static ssize_t limit_table_proc_write(struct file *file,
 	mutex_lock(&gpufreq_debug_lock);
 
 	if (sscanf(buf, "%6s %2d %2d %2d", cmd, &limiter, &ceiling, &floor) == 4) {
+		/*
+		 * Userspace MT6789 power/thermal HAL uses gpufreq_v2 enum where
+		 * LIMIT_POWERHAL is 12; legacy v2_legacy maps it to 10.
+		 */
+		if (limiter == 12) {
+			pr_info_once("gpufreq: mapping v2 LIMIT_POWERHAL(12) -> legacy(%d)\n",
+				     LIMIT_POWERHAL);
+			limiter = LIMIT_POWERHAL;
+		}
 		if (sysfs_streq(cmd, "set")) {
 			ret = gpufreq_set_limit(TARGET_DEFAULT, limiter, ceiling, floor);
 			if (ret)

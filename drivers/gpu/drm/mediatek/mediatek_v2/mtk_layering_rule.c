@@ -823,8 +823,8 @@ static int layering_get_valid_hrt(struct drm_crtc *crtc,
 		already_query = true;
 		avail_bw = query_bw;
 	}
-	if (avail_bw == 0xfffffffffffffffe) {
-		DDPPR_ERR("mm_hrt_get_available_hrt_bw=-2\n");
+	if (avail_bw == 0xfffffffffffffffe || avail_bw == 0xffffffffffffffff) {
+		DDPPR_ERR("mm_hrt_get_available_hrt_bw=%lld\n", (long long)avail_bw);
 		return 600;
 	}
 	avail_bw -= tmp;
