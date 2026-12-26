@@ -247,14 +247,16 @@ struct venc_ap_ipi_msg_set_param {
  */
 struct venc_ap_ipi_msg_enc {
 	VENC_MSG_AP_SEND_PREFIX;
+	__u32 input_addr[3];
 	__u32 input_size[3];
+	__u32 bs_addr;
 	__u32 bs_size;
 	__u32 data_offset[3];
 	__u8 fb_num_planes;
 	__u8 bs_mode;
-	__u32 sec_mem_handle;
 	__u16 reserved1;
 	__u32 reserved2;
+	__u32 sec_mem_handle;
 };
 
 /**
@@ -466,90 +468,50 @@ struct venc_ap_ipi_pwr_ctrl {
  * @level: as specified in standard
  * @wfd: WFD mode 1:on, 0:off
  */
+/*
+ * Stock 5.10 v3avpud ABI layout for struct venc_vcu_config (0x000..0x0db).
+ * Verified against stock vendor_dlkm mtk-vcodec-enc-v1.ko disassembly.
+ */
 struct venc_vcu_config {
-	__u32 input_fourcc;
-	__u32 bitrate;
-	__u32 pic_w;
-	__u32 pic_h;
-	__u32 buf_w;
-	__u32 buf_h;
-	__u32 gop_size;
-	__u32 intra_period;
-	__u32 framerate;
-	__u32 profile;
-	__u32 level;
-	__u32 wfd;
-	__u32 lowlatencywfd;
-	__u32 operationrate;
-	__u32 scenario;
-	__u32 prependheader;
-	__u32 bitratemode;
-	__u32 roi_rc_qp;
-	__u32 roion;
-	__u32 heif_grid_size;
-	__u32 resolutionChange;
-	__u32 max_w;
-	__u32 max_h;
-	__u32 num_b_frame;
-	__u32 slbc_ready;
-	__u32 slbc_cpu_used_performance;
-	__u32 i_qp;
-	__u32 p_qp;
-	__u32 b_qp;
-	__u32 svp_mode;
-	__u32 svp_is_hal_secure_handle;
-	__u32 tsvc;
-	__u32 max_qp;
-	__u32 min_qp;
-	__u32 i_p_qp_delta;
-	__u32 qp_control_mode;
-	__u32 frame_level_qp;
-	__s32 highquality;
-	__u32 dummynal;
-	__u32 slbc_addr;
-	__u32 wpp_mode;
-	__u32 low_latency_mode;
-	__u32 slice_count;
-	__u32 hier_ref_layer;
-	__u32 hier_ref_type;
-	__u32 temporal_layer_pcount;
-	__u32 temporal_layer_bcount;
-	__u32 max_ltr_num;
-	__u32 slice_header_spacing;
-	__u32 sysram_enable;
-	__u32 ctx_id;
-	__s32 priority;
-	__u32 codec_fmt;
-	__s32 target_freq;
-	__u32 target_bw_factor;
-	__u8 cpu_hint;
-	__u32 mlvec_mode;
-	struct v4l2_mtk_color_desc color_desc;
-	struct v4l2_venc_multi_ref multi_ref;
-	struct mtk_venc_vui_info vui_info;
-	__s32 qpvbr_upper_enable;
-	__s32 qpvbr_qp_upper_threshold;
-	__s32 qpvbr_qp_max_brratio;
-	__s32 qpvbr_lower_enable;
-	__s32 qpvbr_qp_lower_threshold;
-	__s32 qpvbr_qp_min_brratio;
-	__s32 cb_qp_offset;
-	__s32 cr_qp_offset;
-	__s32 mbrc_tk_spd;
-	__s32 ifrm_q_ltr;
-	__s32 pfrm_q_ltr;
-	__s32 bfrm_q_ltr;
-	struct v4l2_venc_visual_quality visual_quality;
-	struct v4l2_venc_init_qp init_qp;
-	struct v4l2_venc_frame_qp_range frame_qp_range;
-	struct v4l2_venc_nal_length nal_length;
-	__u8 use_clean_gop;
-	struct v4l2_venc_adab_info adab_info;
-	struct v4l2_venc_i_frame_size_control i_frm_sz_ctrl;
-	__u32 compatibility_option;
-	__u32 timing_info;
-	__u32 multiplex_record_enable;
-	__u32 multiplex_record_param[MTK_VENC_MULTIPLEX_RECORD_PARAM_SZ];
+	__u32 input_fourcc;			/* 0x00 */
+	__u32 bitrate;				/* 0x04 */
+	__u32 pic_w;				/* 0x08 */
+	__u32 pic_h;				/* 0x0c */
+	__u32 buf_w;				/* 0x10 */
+	__u32 buf_h;				/* 0x14 */
+	__u32 gop_size;				/* 0x18 */
+	__u32 intra_period;			/* 0x1c */
+	__u32 framerate;			/* 0x20 */
+	__u32 profile;				/* 0x24 */
+	__u32 level;				/* 0x28 */
+	__u32 wfd;				/* 0x2c */
+	__u32 operationrate;			/* 0x30 */
+	__u32 scenario;				/* 0x34 */
+	__u32 prependheader;			/* 0x38 */
+	__u32 bitratemode;			/* 0x3c */
+	__u32 roi_rc_qp;			/* 0x40 */
+	__u32 roion;				/* 0x44 */
+	__u32 heif_grid_size;			/* 0x48 */
+	struct v4l2_mtk_color_desc_510 color_desc; /* 0x4c..0x8f (0x44 B) */
+	__u32 resolutionChange;			/* 0x90 */
+	__u32 max_w;				/* 0x94 */
+	__u32 max_h;				/* 0x98 */
+	__u32 num_b_frame;			/* 0x9c */
+	__u32 slbc_ready;			/* 0xa0 */
+	__u32 i_qp;				/* 0xa4 */
+	__u32 p_qp;				/* 0xa8 */
+	__u32 b_qp;				/* 0xac */
+	__u32 svp_mode;				/* 0xb0 */
+	__u32 svp_is_hal_secure_handle;		/* 0xb4 */
+	__u32 tsvc;				/* 0xb8 */
+	__u32 max_qp;				/* 0xbc */
+	__u32 min_qp;				/* 0xc0 */
+	__u32 i_p_qp_delta;			/* 0xc4 */
+	__u32 qp_control_mode;			/* 0xc8 */
+	__u32 frame_level_qp;			/* 0xcc */
+	__s32 highquality;			/* 0xd0 */
+	__u32 dummynal;				/* 0xd4 */
+	__u32 lowlatencywfd;			/* 0xd8 */
 };
 
 /**
@@ -577,19 +539,16 @@ enum venc_bs_mode {
  * @reserved		: reserved variable for 64bit align
  */
 struct venc_info {
-	__u64 bs_dma;
-	__u64 bs_fd;
-	__u64 fb_dma[VIDEO_MAX_PLANES];
-	__u64 fb_fd[VIDEO_MAX_PLANES];
-	__u64 venc_bs_va;
-	__u64 venc_fb_va;
-	__u32 fb_num_planes;
-	__u32 index;
-	__u64 timestamp;
-	__u64 input_addr[3];
-	__u64 bs_addr;
-	__u32 qpmap;
-	__u32 reserved;
+	__u64 bs_dma;				/* +0x00 (vsi 0x810) */
+	__u64 bs_fd;				/* +0x08 (vsi 0x818) */
+	__u64 fb_dma[VIDEO_MAX_PLANES];		/* +0x10 (vsi 0x820) */
+	__u64 fb_fd[VIDEO_MAX_PLANES];		/* +0x50 (vsi 0x860) */
+	__u64 venc_bs_va;			/* +0x90 (vsi 0x8a0) */
+	__u64 venc_fb_va;			/* +0x98 (vsi 0x8a8) */
+	__u32 fb_num_planes;			/* +0xa0 (vsi 0x8b0) */
+	__u32 index;				/* +0xa4 (vsi 0x8b4) */
+	__u64 timestamp;			/* +0xa8 (vsi 0x8b8) */
+	__u32 reserved[2];			/* +0xb0 (vsi 0x8c0) */
 };
 
 /**
@@ -601,59 +560,37 @@ struct venc_info {
  * @count     : buffer count in list
  */
 struct ring_input_list {
-	__u64 venc_bs_va_list[VENC_MAX_FB_NUM];
-	__u64 venc_fb_va_list[VENC_MAX_FB_NUM];
-	__u32 bs_size[VENC_MAX_FB_NUM];
-	__u32 is_key_frm[VENC_MAX_FB_NUM];
-	__s32 read_idx;
-	__s32 write_idx;
-	__s32 count;
-	__s32 reserved;
-	__s32 is_last_slice[VENC_MAX_FB_NUM];
-	__u32 flags[VENC_MAX_FB_NUM];
+	__u64 venc_bs_va_list[VENC_MAX_FB_NUM];	/* +0x000 (vsi 0x100) */
+	__u64 venc_fb_va_list[VENC_MAX_FB_NUM];	/* +0x200 (vsi 0x300) */
+	__u32 bs_size[VENC_MAX_FB_NUM];		/* +0x400 (vsi 0x500) */
+	__u32 is_key_frm[VENC_MAX_FB_NUM];	/* +0x500 (vsi 0x600) */
+	__s32 read_idx;				/* +0x600 (vsi 0x700) */
+	__s32 write_idx;			/* +0x604 (vsi 0x704) */
+	__s32 count;				/* +0x608 (vsi 0x708) */
+	__s32 reserved;				/* +0x60c (vsi 0x70c) */
+	__s32 is_last_slice[VENC_MAX_FB_NUM];	/* +0x610 (vsi 0x710) */
 };
 
 /*
  * struct venc_vsi - Structure for VCU driver control and info share
  *                        AP-W/R : AP is writer/reader on this item
  *                        VCU-W/R: VCU is write/reader on this item
- * This structure is allocated in VCU side and shared to AP side.
- * @config: h264 encoder configuration
- * @work_bufs: working buffer information in VCU side
- * The work_bufs here is for storing the 'size' info shared to AP side.
- * The similar item in struct venc_inst is for memory allocation
- * in AP side. The AP driver will copy the 'size' from here to the one in
- * struct mtk_vcodec_mem, then invoke mtk_vcodec_mem_alloc to allocate
- * the buffer. After that, bypass the 'dma_addr' to the 'iova' field here for
- * register setting in VCU side.
+ * Aligned to stock 5.10 v3avpud ABI (mtk-vcodec-enc-v1.ko).
  */
 struct venc_vsi {
-	struct venc_vcu_config config;
-	__u32  sizeimage[VIDEO_MAX_PLANES];
-	struct ring_input_list list_free;
-	struct venc_info       venc;
-	__u32 sync_mode;
-	__u8  query_encode_param;
-	__u32 meta_size;
-	__u64 meta_addr;
-	__u32 meta_offset;
-	__u8  put_async_handling;
-	__u8  is_aosp_qpmap;
-	__u32 qpmap_size;
-	__u64 qpmap_addr;
-	__u32 adab_size;
-	__u64 adab_addr;
-	__u32 qprects_size;
-	__u64 qprects_addr;
-	__u32 qprects_meta_size;
-	__u64 dynamicparams_addr;
-	__u32 dynamicparams_size;
-	__u32 dynamicparams_offset;
-	__u64 general_buf_dma;
-	__s32 general_buf_fd;
-	__u32 general_buf_size;
-	__u32 hw_proc_cnt[MTK_VENC_HW_NUM];
-	__u32 hw_proc_time[MTK_VENC_HW_NUM];
+	struct venc_vcu_config config;		/* 0x000..0x0db */
+	__u32  sizeimage[VIDEO_MAX_PLANES];	/* 0x0dc..0x0fb */
+	__u32  pad_fc;				/* 0x0fc */
+	struct ring_input_list list_free;	/* 0x100..0x80f */
+	struct venc_info       venc;		/* 0x810..0x8c7 */
+	__u32  sync_mode;			/* 0x8c8 */
+	__u32  pad_8cc;				/* 0x8cc */
+	__u64  meta_addr;			/* 0x8d0 */
+	__u32  meta_size;			/* 0x8d8 */
+	__u32  meta_offset;			/* 0x8dc */
+	__u64  qpmap_addr;			/* 0x8e0 */
+	__u32  qpmap_size;			/* 0x8e8 */
+	__u32  pad_8ec;				/* 0x8ec */
 };
 
 struct venc_common_vsi {

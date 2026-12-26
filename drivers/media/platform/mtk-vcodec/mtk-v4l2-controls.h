@@ -393,6 +393,23 @@ struct v4l2_mtk_color_desc {
 	__u32	reserved;
 };
 
+/* Stock 5.10 v3avpud VSI layout omits trailing reserved (0x44 bytes). */
+struct v4l2_mtk_color_desc_510 {
+	__u32	color_primaries;
+	__u32	transform_character;
+	__u32	matrix_coeffs;
+	__u32	display_primaries_x[3];
+	__u32	display_primaries_y[3];
+	__u32	white_point_x;
+	__u32	white_point_y;
+	__u32	max_display_mastering_luminance;
+	__u32	min_display_mastering_luminance;
+	__u32	max_content_light_level;
+	__u32	max_pic_light_level;
+	__u32	hdr_type;
+	__u32	full_range;
+};
+
 // for V4L2_CID_MTK_VIDEO_DEC_HDR10_INFO
 struct v4l2_vdec_hdr10_info {
 	__u8 matrix_coefficients;

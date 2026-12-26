@@ -2316,12 +2316,17 @@ static int mtk_jpeg_probe(struct platform_device *pdev)
 		goto err_vfd_jpeg_register;
 	}
 
-	ret = dma_set_mask_and_coherent(jpeg->smmu_dev,
-		jpeg->support_34bits == MTK_JPEG_NON_SUPPORT_34BITS ?
-		DMA_BIT_MASK(32) : DMA_BIT_MASK(34));
+	/*
+	 * Stock MT6789 mtk_jpeg.ko uses DMA_BIT_MASK(34) even for
+	 * mediatek,mtk-jpgenc-32bit because jpgenc@17030000 sits inside
+	 * dma-ranges = <0x01 0x00 0x01 0x00 0x01 0x00> (IOVA 4..8 GiB).
+	 * Keeping support_34bits = MTK_JPEG_NON_SUPPORT_34BITS preserves
+	 * the non-scaled DMA_ADDR0 file-size calculation, while a 32-bit
+	 * DMA mask makes iommu_dma_alloc_iova() reject every QBUF (-EINVAL).
+	 */
+	ret = dma_set_mask_and_coherent(jpeg->smmu_dev, DMA_BIT_MASK(34));
 	if (ret) {
-		dev_info(&pdev->dev, "%d-bit DMA enable failed\n",
-			jpeg->support_34bits == MTK_JPEG_NON_SUPPORT_34BITS ? 32 : 34);
+		dev_info(&pdev->dev, "34-bit DMA enable failed\n");
 		return ret;
 	}
 

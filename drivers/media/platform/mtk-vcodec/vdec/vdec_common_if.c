@@ -15,6 +15,8 @@
 #include "vdec_drv_if.h"
 
 
+static void vdec_flush_pending_params(struct vdec_inst *inst);
+
 static void put_fb_to_free(struct vdec_inst *inst, struct vdec_fb *fb)
 {
 	struct ring_fb_list *list;
@@ -45,7 +47,9 @@ static void get_pic_info(struct vdec_inst *inst, struct vdec_pic_info *pic)
 	if (inst->vsi == NULL)
 		return;
 
-	memcpy(pic, &inst->vsi->pic, sizeof(struct vdec_pic_info));
+	memset(pic, 0, sizeof(struct vdec_pic_info));
+	memcpy(pic, &inst->vsi->pic, sizeof(struct vdec_pic_info_510));
+	pic->field = V4L2_FIELD_NONE;
 
 	mtk_vcodec_debug(inst, "pic(%d, %d), buf(%d, %d), bitdepth = %d, fourcc = %d\n",
 		pic->pic_w, pic->pic_h, pic->buf_w, pic->buf_h,
@@ -76,18 +80,12 @@ static void get_dpb_size(struct vdec_inst *inst, unsigned int *dpb_sz)
 		return;
 
 	*dpb_sz = inst->vsi->dec.dpb_sz;
-	if (inst->vsi->low_pw_mode && inst->ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc != V4L2_PIX_FMT_HEIF)
-		*dpb_sz += mtk_vdec_lpw_limit;
 	mtk_vcodec_debug(inst, "sz=%d", *dpb_sz);
 }
 
 static void check_error_code(struct vdec_inst *inst, unsigned int hw_id)
 {
-	if (inst->vsi->dec.error_code[hw_id] == 0)
-		return;
-
-	mtk_vcodec_debug(inst, "hw_id %d get error_code %d", hw_id, inst->vsi->dec.error_code[hw_id]);
-	mtk_vdec_queue_error_code_event(inst->ctx, inst->vsi->dec.error_code[hw_id], hw_id);
+	/* Stock 5.10 v3avpud vdec_dec_info has no per-hw error_code array. */
 }
 
 static int vdec_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
@@ -95,6 +93,35 @@ static int vdec_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
 	struct vdec_inst *inst = NULL;
 	int err = 0;
 	struct vcu_v4l2_callback_func cb;
+
+	_Static_assert(sizeof(struct vdec_fb_entry) == 0x30, "vdec_fb_entry 5.10 ABI");
+	_Static_assert(sizeof(struct ring_fb_list) == 0xc10, "ring_fb_list 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_dec_info) == 0xc8, "vdec_dec_info 5.10 ABI");
+	_Static_assert(sizeof(struct vdec_pic_info_510) == 0x3c, "vdec_pic_info_510 ABI");
+	_Static_assert(sizeof(struct v4l2_mtk_color_desc_510) == 0x44, "color_desc_510 ABI");
+	_Static_assert(offsetof(struct vdec_vsi, list_free) == 0x210, "vsi.list_free 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, list_disp) == 0xe20, "vsi.list_disp 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, dec) == 0x1a30, "vsi.dec 5.10");
+	_Static_assert(offsetof(struct vdec_dec_info, vdec_bs_va) == 0x98, "dec.vdec_bs_va 5.10");
+	_Static_assert(offsetof(struct vdec_dec_info, vdec_fb_va) == 0xa0, "dec.vdec_fb_va 5.10");
+	_Static_assert(offsetof(struct vdec_dec_info, fb_num_planes) == 0xa8, "dec.fb_num_planes 5.10");
+	_Static_assert(offsetof(struct vdec_dec_info, error_map) == 0xb4, "dec.error_map 5.10");
+	_Static_assert(offsetof(struct vdec_dec_info, timestamp) == 0xb8, "dec.timestamp 5.10");
+	_Static_assert(offsetof(struct vdec_dec_info, queued_frame_buf_count) == 0xc0, "dec.queued_fb 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, pic) == 0x1af8, "vsi.pic 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, color_desc) == 0x1b34, "vsi.color_desc 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, crop) == 0x1b78, "vsi.crop 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, aspect_ratio) == 0x3388, "vsi.aspect_ratio 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, fix_buffers) == 0x338c, "vsi.fix_buffers 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, interlacing) == 0x3390, "vsi.interlacing 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, codec_type) == 0x3394, "vsi.codec_type 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, crc_path) == 0x339c, "vsi.crc_path 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, golden_path) == 0x349c, "vsi.golden_path 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, input_driven) == 0x359c, "vsi.input_driven 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, ipi_blocked) == 0x359d, "vsi.ipi_blocked 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, general_buf_fd) == 0x35a0, "vsi.general_buf_fd 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, general_buf_dma) == 0x35a8, "vsi.general_buf_dma 5.10");
+	_Static_assert(offsetof(struct vdec_vsi, general_buf_size) == 0x35b0, "vsi.general_buf_size 5.10");
 
 	inst = kzalloc(sizeof(*inst), GFP_KERNEL);
 	if (!inst)
@@ -130,6 +157,7 @@ static int vdec_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
 	VCU_FPTR(vcu_set_v4l2_callback)(inst->vcu.dev, &cb);
 
 	inst->vsi = (struct vdec_vsi *)inst->vcu.vsi;
+	ctx->input_driven = inst->vsi->input_driven;
 	ctx->ipi_blocked = &inst->vsi->ipi_blocked;
 	*(ctx->ipi_blocked) = 0;
 
@@ -168,7 +196,7 @@ static int vdec_flush(unsigned long h_vdec, struct vdec_fb *fb,
 
 	mtk_vcodec_debug(inst, "+ flush with type %d", type);
 
-	inst->vsi->flush_type = type;
+	inst->flush_type = type;
 	if (fb == NULL)
 		ret = vcu_dec_reset(vcu, VDEC_FLUSH); // flush (0)
 	else if (fb->status == 0)
@@ -177,8 +205,8 @@ static int vdec_flush(unsigned long h_vdec, struct vdec_fb *fb,
 		ret = vcu_dec_reset(vcu, VDEC_DRAIN_EOS); // drain & return EOS frame (2)
 
 	inst->ctx->input_driven = inst->vsi->input_driven;
-	inst->ctx->output_async = inst->vsi->output_async;
-	inst->ctx->low_pw_mode  = inst->vsi->low_pw_mode > 0;
+	inst->ctx->output_async = false;
+	inst->ctx->low_pw_mode  = false;
 
 	mtk_vcodec_debug(inst, "+ flush ret %d", ret);
 	return ret;
@@ -244,24 +272,20 @@ static int vdec_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 		}
 
 		if (fb->dma_meta_buf != 0) {
-			inst->vsi->meta_buf_fd = fb->meta_buf_fd;
-			inst->vsi->meta_buf_size = fb->dma_meta_buf->size;
-			inst->vsi->meta_buf_dma = fb->dma_meta_addr;
-			mtk_vcodec_debug(inst, "meta_buf_dma dma_buf=%p fd=%d dma=%llx size=%zu",
-			    fb->dma_meta_buf, inst->vsi->meta_buf_fd,
-			    inst->vsi->meta_buf_dma,
-			    fb->dma_meta_buf->size);
+			/* Stock 5.10 v3avpud VSI has no meta_buf_* fields. */
+			mtk_vcodec_debug(inst, "meta_buf_dma dma_buf=%p ignored on 5.10 VCU",
+			    fb->dma_meta_buf);
 		} else {
 			fb->meta_buf_fd = -1;
-			inst->vsi->meta_buf_fd = -1;
-			inst->vsi->meta_buf_size = 0;
 			mtk_vcodec_debug(inst, "no meta buf dmabuf");
 		}
 	}
 
-	inst->vsi->dec_params.queued_frame_buf_count = inst->ctx->dec_params.queued_frame_buf_count;
+	inst->dec_params.queued_frame_buf_count = inst->ctx->dec_params.queued_frame_buf_count;
+	inst->vsi->dec.queued_frame_buf_count = inst->ctx->dec_params.queued_frame_buf_count;
 	inst->vsi->dec.timestamp = inst->ctx->timestamp;
-	memcpy(&inst->vsi->hdr10plus_buf, bs->hdr10plus_buf, sizeof(struct hdr10plus_info));
+	if (bs->hdr10plus_buf)
+		memcpy(&inst->hdr10plus_buf, bs->hdr10plus_buf, sizeof(struct hdr10plus_info));
 
 	mtk_vcodec_debug(inst, "+ FB y_fd=%llx c_fd=%llx BS fd=%llx format=%c%c%c%c",
 		inst->vsi->dec.fb_fd[0], inst->vsi->dec.fb_fd[1],
@@ -272,13 +296,8 @@ static int vdec_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 	data[0] = (unsigned int)bs->size;
 	data[1] = (unsigned int)bs->length;
 	data[2] = (unsigned int)bs->flags;
-	data[3] =
-		inst->ctx->dec_params.fixed_max_frame_size_width;
-	data[4] =
-		inst->ctx->dec_params.fixed_max_frame_size_height;
-	data[5] =
-		inst->ctx->dec_params.fixed_max_frame_buffer_mode;
-	ret = vcu_dec_start(vcu, data, 6, bs, fb);
+	/* Stock 5.10 v3avpud vdec_decode passes 3 words to vcu_dec_start(). */
+	ret = vcu_dec_start(vcu, data, 3, bs, fb);
 
 	*src_chg = inst->vsi->dec.vdec_changed_info;
 	*(errormap_info + bs->index % VB2_MAX_FRAME) =
@@ -286,8 +305,7 @@ static int vdec_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 
 	if (inst->ctx->dev->vdec_hw_ipm == VCODEC_IPM_V2)
 		check_error_code(inst, MTK_VDEC_LAT);
-	if (!inst->vsi->output_async)
-		check_error_code(inst, MTK_VDEC_CORE);
+	check_error_code(inst, MTK_VDEC_CORE);
 
 	if ((*src_chg & VDEC_NEED_SEQ_HEADER) != 0U)
 		mtk_vcodec_err(inst, "- need first seq header -");
@@ -306,8 +324,12 @@ static int vdec_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 		goto err_free_fb_out;
 
 	inst->ctx->input_driven = inst->vsi->input_driven;
-	inst->ctx->output_async = inst->vsi->output_async;
-	inst->ctx->low_pw_mode  = inst->vsi->low_pw_mode > 0;
+	inst->ctx->output_async = false;
+	inst->ctx->low_pw_mode  = false;
+	if (!inst->drv_started) {
+		inst->drv_started = true;
+		vdec_flush_pending_params(inst);
+	}
 	inst->num_nalu++;
 	return ret;
 
@@ -401,13 +423,13 @@ get_fb:
 
 	if (disp_list) {
 		fb->status |= FB_ST_DISPLAY;
-		if (list->fb_list[list->read_idx].flags & VDEC_FB_NO_GENERATED)
+		/* Match stock 5.10 vdec_get_fb: non-zero flags sets FB_ST_NO_GENERATED (9 = 1|8). */
+		if (list->fb_list[list->read_idx].flags)
 			fb->status |= FB_ST_NO_GENERATED;
-		if (list->fb_list[list->read_idx].flags & VDEC_FB_CROP_CHANGED)
-			fb->status |= FB_ST_CROP_CHANGED;
 	} else {
 		fb->status |= FB_ST_FREE;
-		if (list->fb_list[list->read_idx].flags & VDEC_FB_EOS)
+		/* Match stock 5.10 vdec_get_fb: non-zero flags sets FB_ST_EOS (6 = 2|4). */
+		if (list->fb_list[list->read_idx].flags)
 			fb->status |= FB_ST_EOS;
 	}
 
@@ -451,8 +473,16 @@ static int get_supported_frame_intervals(struct vdec_inst *inst,
 	inst->vcu.ctx = inst->ctx;
 	err = vcu_dec_query_cap(&inst->vcu, GET_PARAM_VDEC_CAP_FRAMEINTERVALS,
 				f_ints);
-	if (err)
-		return err;
+	if (err) {
+		/* Stock 5.10 v3avpud only handles cap IDs 8 and 9; provide safe stepwise bounds. */
+		f_ints->stepwise.min.numerator = 1;
+		f_ints->stepwise.min.denominator = 120;
+		f_ints->stepwise.max.numerator = 1;
+		f_ints->stepwise.max.denominator = 1;
+		f_ints->stepwise.step.numerator = 1;
+		f_ints->stepwise.step.denominator = 120;
+		return 0;
+	}
 
 	mtk_vcodec_debug(inst, "codec fourcc %d w %d h %d max %d/%d min %d/%d step %d/%d\n",
 			 f_ints->fourcc, f_ints->width, f_ints->height,
@@ -494,7 +524,8 @@ static int get_frame_sizes(struct vdec_inst *inst,
 static void get_color_desc(struct vdec_inst *inst, struct v4l2_mtk_color_desc *color_desc)
 {
 	inst->vcu.ctx = inst->ctx;
-	memcpy(color_desc, &inst->vsi->color_desc, sizeof(*color_desc));
+	memset(color_desc, 0, sizeof(*color_desc));
+	memcpy(color_desc, &inst->vsi->color_desc, sizeof(struct v4l2_mtk_color_desc_510));
 }
 
 static void get_aspect_ratio(struct vdec_inst *inst, unsigned int *aspect_ratio)
@@ -523,8 +554,7 @@ static void get_interlacing(struct vdec_inst *inst, unsigned int *interlacing)
 static void get_interlacing_fieldseq(struct vdec_inst *inst, unsigned int *bottomFirst)
 {
 	inst->vcu.ctx = inst->ctx;
-	if (inst->vsi != NULL)
-		*bottomFirst = inst->vsi->interlacing_fieldseq;
+	*bottomFirst = 0;
 }
 
 static void get_input_driven(struct vdec_inst *inst, unsigned int *input_driven)
@@ -537,51 +567,56 @@ static void get_input_driven(struct vdec_inst *inst, unsigned int *input_driven)
 static void get_output_async(struct vdec_inst *inst, bool *output_async)
 {
 	inst->vcu.ctx = inst->ctx;
-	if (inst->vsi != NULL)
-		*output_async = inst->vsi->output_async;
+	*output_async = false;
 }
 
 static void get_low_pw_mode(struct vdec_inst *inst, unsigned int *low_pw_mode)
 {
 	inst->vcu.ctx = inst->ctx;
-	if (inst->vsi != NULL)
-		*low_pw_mode = inst->vsi->low_pw_mode;
+	*low_pw_mode = 0;
 }
 
 static void get_frame_interval(struct vdec_inst *inst, struct v4l2_fract *time_per_frame)
 {
 	inst->vcu.ctx = inst->ctx;
-	if (inst->vsi != NULL)
-		memcpy(time_per_frame, &inst->vsi->time_per_frame, sizeof(struct v4l2_fract));
+	memset(time_per_frame, 0, sizeof(struct v4l2_fract));
 }
 
 static void get_res_info(struct vdec_inst *inst,
 			 struct vdec_resource_info *res_info)
 {
-	if (inst->vsi != NULL)
-		memcpy(res_info, &inst->vsi->res_info, sizeof(struct vdec_resource_info));
+	memcpy(res_info, &inst->res_info, sizeof(struct vdec_resource_info));
 }
 
 static void get_bandwidth_info(struct vdec_inst *inst,
 			struct v4l2_vdec_bandwidth_info *bandwidth_info)
 {
-	if (inst->vsi != NULL)
-		memcpy(bandwidth_info, &inst->vsi->bandwidth_info, sizeof(struct v4l2_vdec_bandwidth_info));
+	memcpy(bandwidth_info, &inst->bandwidth_info, sizeof(struct v4l2_vdec_bandwidth_info));
 }
 
 static void get_max_buf_sizes(struct vdec_inst *inst,
 	struct v4l2_vdec_max_buf_info *max_buf_info)
 {
+	int err;
+
 	inst->vcu.ctx = inst->ctx;
-	vcu_dec_query_cap(&inst->vcu, GET_PARAM_VDEC_CAP_MAX_BUF_INFO, max_buf_info);
+	err = vcu_dec_query_cap(&inst->vcu, GET_PARAM_VDEC_CAP_MAX_BUF_INFO, max_buf_info);
+	if (err) {
+		u32 w = max_buf_info->max_width ? ALIGN(max_buf_info->max_width, 64) : 1920;
+		u32 h = max_buf_info->max_height ? ALIGN(max_buf_info->max_height, 64) : 1088;
+
+		/* Stock 5.10 v3avpud lacks MAX_BUF_INFO cap query; supply safe non-zero estimates. */
+		max_buf_info->max_frame_buf_size = (w * h * 3) / 2;
+		max_buf_info->max_internal_buf_size = 4U * 1024U * 1024U;
+		max_buf_info->max_dpb_count = 16;
+	}
 }
 
 static void get_trick_mode(struct vdec_inst *inst,
 			   unsigned int *trick_mode)
 {
 	inst->vcu.ctx = inst->ctx;
-	if (inst->vsi != NULL)
-		*trick_mode = inst->vsi->trick_mode;
+	*trick_mode = inst->trick_mode;
 }
 
 static int vdec_get_param(unsigned long h_vdec,
@@ -697,11 +732,64 @@ static int vdec_get_param(unsigned long h_vdec,
 	return ret;
 }
 
+/* Stock 5.10 v3avpud enum vdec_set_param_type values (verified from libvpudv3a_vcodec.so @ 0xafe8). */
+#define VDEC_SET_PARAM_DECODE_MODE_510			0U
+#define VDEC_SET_PARAM_FRAME_SIZE_510			1U
+#define VDEC_SET_PARAM_FIXED_MAX_OUTPUT_BUF_510		2U
+#define VDEC_SET_PARAM_COMPRESSED_MODE_510		3U
+#define VDEC_SET_PARAM_WAIT_KEY_FRAME_510		7U
+#define VDEC_SET_PARAM_NAL_SIZE_LENGTH_510		8U
+#define VDEC_SET_PARAM_OPERATING_RATE_510		9U
+#define VDEC_SET_PARAM_TOTAL_FB_BUFQ_COUNT_510		10U
+
+#define VDEC_PEND_DECODE_MODE			BIT(0)
+#define VDEC_PEND_FIXED_MAX_OUTPUT_BUF		BIT(1)
+#define VDEC_PEND_WAIT_KEY_FRAME		BIT(2)
+#define VDEC_PEND_OPERATING_RATE		BIT(3)
+#define VDEC_PEND_TOTAL_FB_BUFQ_COUNT		BIT(4)
+
+static void vdec_flush_pending_params(struct vdec_inst *inst)
+{
+	unsigned int pend = inst->pending_set_params;
+	unsigned long tmp[2];
+
+	if (!pend || !inst->drv_started)
+		return;
+	inst->pending_set_params = 0;
+
+	if (pend & VDEC_PEND_DECODE_MODE) {
+		tmp[0] = inst->dec_params.decode_mode;
+		vcu_dec_set_param(&inst->vcu,
+				  VDEC_SET_PARAM_DECODE_MODE_510, tmp, 1U);
+	}
+	if (pend & VDEC_PEND_FIXED_MAX_OUTPUT_BUF) {
+		tmp[0] = inst->dec_params.fixed_max_frame_size_width;
+		tmp[1] = inst->dec_params.fixed_max_frame_size_height;
+		vcu_dec_set_param(&inst->vcu,
+				  VDEC_SET_PARAM_FIXED_MAX_OUTPUT_BUF_510, tmp, 2U);
+	}
+	if (pend & VDEC_PEND_WAIT_KEY_FRAME) {
+		tmp[0] = inst->dec_params.wait_key_frame;
+		vcu_dec_set_param(&inst->vcu,
+				  VDEC_SET_PARAM_WAIT_KEY_FRAME_510, tmp, 1U);
+	}
+	if (pend & VDEC_PEND_OPERATING_RATE) {
+		tmp[0] = inst->dec_params.operating_rate;
+		vcu_dec_set_param(&inst->vcu,
+				  VDEC_SET_PARAM_OPERATING_RATE_510, tmp, 1U);
+	}
+	if ((pend & VDEC_PEND_TOTAL_FB_BUFQ_COUNT) &&
+	    inst->vsi && inst->vsi->codec_type == 1) {
+		tmp[0] = inst->pending_total_fb_cnt;
+		vcu_dec_set_param(&inst->vcu,
+				  VDEC_SET_PARAM_TOTAL_FB_BUFQ_COUNT_510, tmp, 1U);
+	}
+}
+
 static int vdec_set_param(unsigned long h_vdec,
 	enum vdec_set_param_type type, void *in)
 {
 	struct vdec_inst *inst = (struct vdec_inst *)h_vdec;
-	uint64_t size;
 	unsigned long *param_ptr = (unsigned long *)in;
 	int ret = 0;
 
@@ -713,45 +801,52 @@ static int vdec_set_param(unsigned long h_vdec,
 		vcu_dec_set_frame_buffer(&inst->vcu, in);
 		break;
 	case SET_PARAM_SET_FIXED_MAX_OUTPUT_BUFFER:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->dec_params.fixed_max_frame_size_width = (__u32)(*param_ptr);
-		inst->vsi->dec_params.fixed_max_frame_size_height = (__u32)(*(param_ptr + 1));
-		inst->vsi->dec_params.fixed_max_frame_buffer_mode = (__u32)(*(param_ptr + 2));
-		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_FIXED_MAX_FRAME_SIZE;
+		inst->dec_params.fixed_max_frame_size_width = (__u32)(*param_ptr);
+		inst->dec_params.fixed_max_frame_size_height = (__u32)(*(param_ptr + 1));
+		inst->dec_params.fixed_max_frame_buffer_mode = (__u32)(*(param_ptr + 2));
+		inst->dec_params.dec_param_change |= MTK_DEC_PARAM_FIXED_MAX_FRAME_SIZE;
+		if (inst->drv_started)
+			ret = vcu_dec_set_param(&inst->vcu,
+						VDEC_SET_PARAM_FIXED_MAX_OUTPUT_BUF_510, in, 2U);
+		else
+			inst->pending_set_params |= VDEC_PEND_FIXED_MAX_OUTPUT_BUF;
 		break;
 	case SET_PARAM_DECODE_MODE:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->dec_params.decode_mode = (__u32)(*param_ptr);
-		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_DECODE_MODE;
+		inst->dec_params.decode_mode = (__u32)(*param_ptr);
+		inst->dec_params.dec_param_change |= MTK_DEC_PARAM_DECODE_MODE;
+		if (inst->drv_started)
+			ret = vcu_dec_set_param(&inst->vcu,
+						VDEC_SET_PARAM_DECODE_MODE_510, in, 1U);
+		else
+			inst->pending_set_params |= VDEC_PEND_DECODE_MODE;
 		break;
 	case SET_PARAM_WAIT_KEY_FRAME:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->dec_params.wait_key_frame = (__u8)(*param_ptr);
-		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_WAIT_KEY_FRAME;
+		inst->dec_params.wait_key_frame = (__u8)(*param_ptr);
+		inst->dec_params.dec_param_change |= MTK_DEC_PARAM_WAIT_KEY_FRAME;
+		if (inst->drv_started)
+			ret = vcu_dec_set_param(&inst->vcu,
+						VDEC_SET_PARAM_WAIT_KEY_FRAME_510, in, 1U);
+		else
+			inst->pending_set_params |= VDEC_PEND_WAIT_KEY_FRAME;
 		break;
 	case SET_PARAM_DECODE_ERROR_HANDLE_MODE:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->dec_params.decode_error_handle_mode = (__u32)(*param_ptr);
-		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_DECODE_ERROR_HANDLE_MODE;
+		inst->dec_params.decode_error_handle_mode = (__u32)(*param_ptr);
+		inst->dec_params.dec_param_change |= MTK_DEC_PARAM_DECODE_ERROR_HANDLE_MODE;
 		break;
 	case SET_PARAM_OPERATING_RATE:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->dec_params.operating_rate = (__u32)(*param_ptr);
-		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_OPERATING_RATE;
+		inst->dec_params.operating_rate = (__u32)(*param_ptr);
+		inst->dec_params.dec_param_change |= MTK_DEC_PARAM_OPERATING_RATE;
+		if (inst->drv_started)
+			ret = vcu_dec_set_param(&inst->vcu,
+						VDEC_SET_PARAM_OPERATING_RATE_510, in, 1U);
+		else
+			inst->pending_set_params |= VDEC_PEND_OPERATING_RATE;
 		break;
 	case SET_PARAM_DEC_PARAMS:
-		if (inst->vsi->dec_params.dec_param_change)
-			vcu_dec_set_param(&inst->vcu, (unsigned int)type, in, 0);
+		/* Individual params were already sent directly using stock 5.10 IPI IDs. */
+		inst->dec_params.dec_param_change = 0;
 		break;
 	case SET_PARAM_PUT_FB:
-		vcu_dec_set_param(&inst->vcu, (unsigned int)type, in, 0);
-		break;
-	case SET_PARAM_TOTAL_BITSTREAM_BUFQ_COUNT:
 	case SET_PARAM_SET_DV:
 	case SET_PARAM_NO_REORDER:
 	case SET_PARAM_PER_FRAME_SUBSAMPLE_MODE:
@@ -760,20 +855,26 @@ static int vdec_set_param(unsigned long h_vdec,
 	case SET_PARAM_CONTAINER_FRAMERATE:
 	case SET_PARAM_DISABLE_DEBLOCK:
 	case SET_PARAM_VDEC_LINECOUNT_THRESHOLD:
+	case SET_PARAM_ACQUIRE_RESOURCE:
+	case SET_PARAM_LOW_LATENCY:
+	case SET_PARAM_TOTAL_BITSTREAM_BUFQ_COUNT:
+		/* Not supported by stock 5.10 v3avpud; keep as safe no-op. */
+		break;
 	case SET_PARAM_COMPRESSED_MODE:
-		vcu_dec_set_param(&inst->vcu, (unsigned int)type, in, 1U);
+		ret = vcu_dec_set_param(&inst->vcu,
+					VDEC_SET_PARAM_COMPRESSED_MODE_510, in, 1U);
 		break;
 	case SET_PARAM_CRC_PATH:
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		size = strlen((char *) *(uintptr_t *)in);
-		memcpy(inst->vsi->crc_path, (void *) *(uintptr_t *)in, size);
+		strscpy(inst->vsi->crc_path, (const char *)(uintptr_t)(*param_ptr),
+			sizeof(inst->vsi->crc_path));
 		break;
 	case SET_PARAM_GOLDEN_PATH:
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		size = strlen((char *) *(uintptr_t *)in);
-		memcpy(inst->vsi->golden_path, (void *) *(uintptr_t *)in, size);
+		strscpy(inst->vsi->golden_path, (const char *)(uintptr_t)(*param_ptr),
+			sizeof(inst->vsi->golden_path));
 		break;
 	case SET_PARAM_FB_NUM_PLANES:
 		if (inst->vsi == NULL)
@@ -791,57 +892,31 @@ static int vdec_set_param(unsigned long h_vdec,
 	case SET_PARAM_HDR10_INFO: {
 		struct v4l2_vdec_hdr10_info *hdr10_info = in;
 
-		if (inst->vsi == NULL)
-			return -EINVAL;
-
-		memcpy(&inst->vsi->hdr10_info, hdr10_info, sizeof(struct v4l2_vdec_hdr10_info));
-		inst->vsi->hdr10_info_valid = true;
+		memcpy(&inst->hdr10_info, hdr10_info, sizeof(struct v4l2_vdec_hdr10_info));
+		inst->hdr10_info_valid = true;
 		break;
 	}
 	case SET_PARAM_TRICK_MODE:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->trick_mode = *(unsigned int *)in;
+		inst->trick_mode = *(unsigned int *)in;
 		break;
 	case SET_PARAM_VDEC_VCU_VPUD_LOG:
 		ret = VCU_FPTR(vcu_set_log)((char *) in);
 		break;
 	case SET_PARAM_VDEC_IN_GROUP:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->in_group = (bool)in;
+		inst->in_group = (bool)in;
 		break;
-	case SET_PARAM_ACQUIRE_RESOURCE: {
-		struct v4l2_vdec_resource_parameter *res_param = in;
-		struct v4l2_fract *framerate = &res_param->frame_rate;
-		unsigned long in_vcu[4] = {0};
-
-		in_vcu[0] = res_param->width;
-		in_vcu[1] = res_param->height;
-		if (framerate->denominator) {
-			in_vcu[2] = (framerate->numerator + framerate->denominator / 2) /
-				    framerate->denominator;
-		}
-		in_vcu[3] = res_param->priority;
-		ret = vcu_dec_set_param(&inst->vcu, (unsigned int)type, in_vcu, 4U);
-		break;
-	}
-	case SET_PARAM_LOW_LATENCY: {
-		struct v4l2_vdec_low_latency_parameter *low_latency_param = in;
-		unsigned long in_vcu[2] = {0};
-
-		in_vcu[0] = low_latency_param->slice_count;
-		in_vcu[1] = low_latency_param->racing_display;
-
-		ret = vcu_dec_set_param(&inst->vcu, (unsigned int)type, in_vcu, 2U);
-		break;
-	}
 	case SET_PARAM_TOTAL_FRAME_BUFQ_COUNT:
-		// SET_PARAM_TOTAL_FRAME_BUFQ_COUNT for SW DEC(VDEC_DRV_DECODER_MTK_SOFTWARE=1)
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		if (inst->vsi->codec_type == 1)
-			ret = vcu_dec_set_param(&inst->vcu, (unsigned int)type, in, 1U);
+		inst->pending_total_fb_cnt = *(unsigned int *)in;
+		if (inst->drv_started && inst->vsi->codec_type == 1) {
+			unsigned long fb_cnt = inst->pending_total_fb_cnt;
+
+			ret = vcu_dec_set_param(&inst->vcu,
+						VDEC_SET_PARAM_TOTAL_FB_BUFQ_COUNT_510, &fb_cnt, 1U);
+		} else if (!inst->drv_started) {
+			inst->pending_set_params |= VDEC_PEND_TOTAL_FB_BUFQ_COUNT;
+		}
 		break;
 	default:
 		mtk_vcodec_err(inst, "invalid set parameter type=%d\n", type);

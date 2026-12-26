@@ -538,9 +538,10 @@ void mtk_venc_dvfs_sync_vsi_data(struct mtk_vcodec_ctx *ctx)
 	    IS_ERR_OR_NULL(inst) || IS_ERR_OR_NULL(inst->vsi))
 		return;
 
-	dev->venc_dvfs_params.target_freq = inst->vsi->config.target_freq;
-	dev->venc_dvfs_params.target_bw_factor = inst->vsi->config.target_bw_factor;
-	mtk_vcodec_cpu_adaptive_ctrl(ctx, inst->vsi->config.cpu_hint);
+	/* Stock 5.10 venc_vcu_config has no target_freq/bw_factor/cpu_hint fields. */
+	dev->venc_dvfs_params.target_freq = 0;
+	dev->venc_dvfs_params.target_bw_factor = 0;
+	mtk_vcodec_cpu_adaptive_ctrl(ctx, 0);
 }
 
 void mtk_venc_dvfs_begin_inst(struct mtk_vcodec_ctx *ctx)

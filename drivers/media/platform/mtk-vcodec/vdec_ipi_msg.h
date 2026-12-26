@@ -421,15 +421,11 @@ struct vdec_ipi_fb {
 
 /*
  * struct vdec_fb_entry - decoder frame buffer information for free/disp list
- * @vdec_fb_va  : virtual address of struct vdec_fb
- * @poc         : picture order count of frame buffer
- * @timestamp : timestamp of frame buffer
- * @field       : enum v4l2_field, field type of frame buffer
- * @frame_type  : enum mtk_frame_type, I/P/B frame type
- * @reserved    : for 8 bytes alignment
+ * Aligned to stock 5.10 v3avpud ABI (0x30 bytes).
  */
 struct vdec_fb_entry {
 	__u64 vdec_fb_va;
+	__u64 reserved0[3];
 	__u64 timestamp;
 	__u16 field;
 	__u16 frame_type;
@@ -476,67 +472,33 @@ struct vdec_vp_mode_buf_info {
 /**
  * struct vdec_vsi - shared memory for decode information exchange
  *                        between VCU and Host.
- *                        The memory is allocated by VCU and mapping to Host
- *                        in vcu_dec_init()
- * @ppl_buf_dma : HW working buffer ppl dma address
- * @mv_buf_dma  : HW working buffer mv dma address
- * @list_free   : free frame buffer ring list
- * @list_disp   : display frame buffer ring list
- * @dec         : decode information
- * @pic         : picture information
- * @crop        : crop information
- * @video_formats        : codec supported format info
- * @vdec_framesizes    : codec supported resolution info
+ *                        Aligned byte-for-byte to stock 5.10 v3avpud ABI.
  */
 struct vdec_vsi {
-	struct ring_bs_list list_free_bs;
-	struct ring_fb_list list_free;
-	struct ring_fb_list list_disp;
-	struct mtk_dec_params dec_params;
-	struct vdec_dec_info dec;
-	struct vdec_pic_info pic;
-	struct v4l2_mtk_color_desc color_desc;
-	struct v4l2_rect crop;
-	struct v4l2_fract time_per_frame;
-	__u32 aspect_ratio;
-	__u32 fix_buffers;
-	__u32 interlacing;
-	__u32 codec_type;
-	__u8 input_driven;
-	__u8 output_async;
-	__u8 output_async_handling;
-	__u8 low_pw_mode;
-	__u8 dynamic_low_latency;
-	__u8 in_group;
-	__u8 cpu_hint;
-	__u8 thermal_hint;
-	__s8 crc_path[256];
-	__s8 golden_path[256];
-	__u64 general_buf_dma;
-	__s32 general_buf_fd;
-	__u32 general_buf_size;
-	__u64 meta_buf_dma;
-	__s32 meta_buf_fd;
-	__u32 meta_buf_size;
-	__u32 ipi_blocked;
-	__u32 interlacing_fieldseq;
-	struct hdr10plus_info hdr10plus_buf;
-	struct v4l2_vdec_hdr10_info hdr10_info;
-	__u8 hdr10_info_valid;
-	__u8 trick_mode;
-	__u8 flush_type;
-	__u32 ctx_id;
-	__u32 hw_proc_cnt[MTK_VDEC_HW_NUM];
-	__u32 hw_proc_time[MTK_VDEC_HW_NUM];
-	/* mmdvfs param from up */
-	__s32 op_rate;
-	__s32 op_rate_adaptive;
-	__s32 priority;
-	__u32 codec_fmt;
-	__s32 target_freq;
-	__u32 is_active;
-	struct vdec_resource_info res_info;
-	struct v4l2_vdec_bandwidth_info bandwidth_info;
+	struct ring_bs_list list_free_bs;                         /* 0x0000 */
+	struct ring_fb_list list_free;                            /* 0x0210 */
+	struct ring_fb_list list_disp;                            /* 0x0e20 */
+	struct vdec_dec_info dec;                                 /* 0x1a30 */
+	struct vdec_pic_info_510 pic;                             /* 0x1af8 */
+	struct v4l2_mtk_color_desc_510 color_desc;                /* 0x1b34 */
+	struct v4l2_rect crop;                                    /* 0x1b78 */
+	struct mtk_video_fmt video_formats[MTK_MAX_DEC_CODECS_SUPPORT];       /* 0x1b88 */
+	struct mtk_codec_framesizes vdec_framesizes[MTK_MAX_DEC_CODECS_SUPPORT]; /* 0x2188 */
+	__u32 aspect_ratio;                                       /* 0x3388 */
+	__u32 fix_buffers;                                        /* 0x338c */
+	__u32 interlacing;                                        /* 0x3390 */
+	__u32 codec_type;                                         /* 0x3394 */
+	__u32 reserved_3398;                                      /* 0x3398 */
+	__s8 crc_path[256];                                       /* 0x339c */
+	__s8 golden_path[256];                                    /* 0x349c */
+	__u8 input_driven;                                        /* 0x359c */
+	__u8 ipi_blocked;                                         /* 0x359d */
+	__u8 pad_359e[2];                                         /* 0x359e */
+	__s32 general_buf_fd;                                     /* 0x35a0 */
+	__u32 pad_35a4;                                           /* 0x35a4 */
+	__u64 general_buf_dma;                                    /* 0x35a8 */
+	__u32 general_buf_size;                                   /* 0x35b0 */
+	__u32 pad_35b4;                                           /* 0x35b4 */
 };
 
 struct vdec_common_vsi {

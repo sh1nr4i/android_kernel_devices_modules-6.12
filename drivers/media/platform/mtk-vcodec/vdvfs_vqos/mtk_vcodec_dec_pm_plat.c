@@ -531,9 +531,9 @@ void mtk_vdec_dvfs_sync_vsi_data(struct mtk_vcodec_ctx *ctx)
 		return;
 	}
 
-	dev->vdec_dvfs_params.target_freq = inst->vsi->target_freq;
-	ctx->dec_params.operating_rate = inst->vsi->op_rate;
-	mtk_vcodec_cpu_adaptive_ctrl(ctx, inst->vsi->cpu_hint);
+	/* Stock 5.10 vdec_vsi has no target_freq/op_rate/cpu_hint fields. */
+	dev->vdec_dvfs_params.target_freq = 0;
+	mtk_vcodec_cpu_adaptive_ctrl(ctx, 0);
 }
 
 void mtk_vdec_dvfs_begin_inst(struct mtk_vcodec_ctx *ctx)
@@ -772,11 +772,8 @@ void mtk_vdec_prepare_vcp_dvfs_data(struct mtk_vcodec_ctx *ctx, unsigned long *i
 		add_inst(ctx);
 
 	in[0] = MTK_INST_START;
-	vsi_data->ctx_id = ctx->id;
-	vsi_data->op_rate = ctx->dec_params.operating_rate;
-	vsi_data->priority = ctx->dec_params.priority;
-	vsi_data->codec_fmt = ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc;
-	vsi_data->is_active = ctx->is_active;
+	(void)vsi_data;
+	/* Stock 5.10 vdec_vsi has no VCP dvfs fields (ctx_id/op_rate/priority/etc.). */
 
 	ctx->last_monitor_op = -1; // for monitor op rate
 	ctx->op_rate_adaptive = ctx->dec_params.operating_rate; // for monitor op rate
@@ -811,13 +808,9 @@ void mtk_vdec_dvfs_set_vsi_dvfs_params(struct mtk_vcodec_ctx *ctx)
 	mtk_vcodec_dvfs_qos_log(false, "[VDVFS] ctx: %d vsi updated", ctx->id);
 
 	inst = (struct vdec_inst *) ctx->drv_handle;
-	vsi_data = inst->vsi;
-	vsi_data->is_active = ctx->is_active;
-	vsi_data->op_rate = ctx->dec_params.operating_rate;
-	vsi_data->op_rate_adaptive = ctx->op_rate_adaptive;
-#ifdef MTK_THERMAL_THROTTLE
-	vsi_data->thermal_hint = ctx->thermal_hint;
-#endif
+	vsi_data = inst ? inst->vsi : NULL;
+	(void)vsi_data;
+	/* Stock 5.10 vdec_vsi has no VCP dvfs fields. */
 }
 
 /* update target freq and opp in ap*/

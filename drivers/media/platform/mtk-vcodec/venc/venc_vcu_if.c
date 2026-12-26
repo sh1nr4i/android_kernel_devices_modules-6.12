@@ -232,7 +232,7 @@ int vcu_enc_ipi_handler(void *data, unsigned int len, void *priv)
 		break;
 	case VCU_IPIMSG_ENC_POWER_ON:
 		/*use status to store core ID*/
-		ctx->sysram_enable = vsi->config.sysram_enable;
+		ctx->sysram_enable = 0;
 		VCU_FPTR(vcu_get_gce_lock)(vcu->dev, VCU_VENC);
 		while (lock != 0) {
 			lock = venc_lock(ctx, 0, true);
@@ -250,7 +250,7 @@ int vcu_enc_ipi_handler(void *data, unsigned int len, void *priv)
 	case VCU_IPIMSG_ENC_POWER_OFF:
 		/*use status to store core ID*/
 		VCU_FPTR(vcu_get_gce_lock)(vcu->dev, VCU_VENC);
-		ctx->sysram_enable = vsi->config.sysram_enable;
+		ctx->sysram_enable = 0;
 		venc_encode_unprepare(ctx, msg->status, &flags);
 		venc_unlock(ctx, 0);
 		VCU_FPTR(vcu_put_gce_lock)(vcu->dev, VCU_VENC);
@@ -669,6 +669,11 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 		return -EINVAL;
 	}
 
+	if (id > VENC_SET_PARAM_ENABLE_DUMMY_NAL) {
+		mtk_vcodec_debug(vcu, "skip unsupported 5.10 param id %d", id);
+		return 0;
+	}
+
 	if (vcu_enc_send_msg(vcu, &out, sizeof(out))) {
 		mtk_vcodec_err(vcu,
 			"AP_IPIMSG_ENC_SET_PARAM %d fail", id);
@@ -705,11 +710,11 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 	out.bs_mode = bs_mode;
 	if (frm_buf) {
 		out.fb_num_planes = frm_buf->num_planes;
-		for (i = 0; i < frm_buf->num_planes; i++) {
-			vsi->venc.input_addr[i] =
-				frm_buf->fb_addr[i].dma_addr;
+		for (i = 0; i < frm_buf->num_planes && i < 3; i++) {
 			vsi->venc.fb_dma[i] =
 				frm_buf->fb_addr[i].dma_addr;
+			out.input_addr[i] =
+				(__u32)frm_buf->fb_addr[i].dma_addr;
 			out.input_size[i] =
 				frm_buf->fb_addr[i].size;
 			out.data_offset[i] =
@@ -717,63 +722,35 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 		}
 		if (frm_buf->has_meta) {
 			vsi->meta_addr = frm_buf->meta_addr;
-			vsi->meta_size = sizeof(struct mtk_hdr_dynamic_info);
+			vsi->meta_size = 0x34;
 			vsi->meta_offset = frm_buf->meta_offset;
 		} else {
 			vsi->meta_size = 0;
 			vsi->meta_addr = 0;
 		}
 
-		if (frm_buf->has_qpmap) {
+		if (frm_buf->has_qpmap && frm_buf->qpmap_dma) {
 			vsi->qpmap_addr = frm_buf->qpmap_dma_addr;
 			vsi->qpmap_size = frm_buf->qpmap_dma->size;
-			vsi->is_aosp_qpmap = frm_buf->is_aosp_qpmap;
 		} else {
 			vsi->qpmap_addr = 0;
 			vsi->qpmap_size = 0;
 		}
 
-		if (frm_buf->has_adab) {
-			vsi->adab_addr = frm_buf->adab_dma_addr;
-			vsi->adab_size = frm_buf->adab_dma->size;
-		} else {
-			vsi->adab_addr = 0;
-			vsi->adab_size = 0;
-		}
-
-		if (frm_buf->has_qprects) {
-			vsi->qprects_addr = frm_buf->qprects_dma_addr;
-			vsi->qprects_size = frm_buf->qprects_dma->size;
-			vsi->qprects_meta_size = frm_buf->qprects_meta_size;
-		} else {
-			vsi->qprects_addr = 0;
-			vsi->qprects_size = 0;
-			vsi->qprects_meta_size = 0;
-		}
-
-		if (frm_buf->dyparams_dma) {
-			vsi->dynamicparams_addr = frm_buf->dyparams_dma_addr;
-			vsi->dynamicparams_size = sizeof(struct inputqueue_dynamic_info);
-			vsi->dynamicparams_offset = frm_buf->dyparams_offset;
-		} else {
-			vsi->dynamicparams_addr = 0;
-			vsi->dynamicparams_size = 0;
-		}
-
-		mtk_vcodec_debug(vcu, " num_planes = %d input (dmabuf:%lx), size %d %llx",
+		mtk_vcodec_debug(vcu, " num_planes = %d input (dmabuf:%lx), meta %d %llx qpmap %llx %d",
 			frm_buf->num_planes,
 			(unsigned long)frm_buf->fb_addr[0].dmabuf,
 			vsi->meta_size,
-			vsi->meta_addr);
-		mtk_vcodec_debug(vcu, "vsi qpmap addr %llx size %d, qprects addr %llx size %d meta_size %d",
-			vsi->meta_addr, vsi->qpmap_size, vsi->qprects_addr, vsi->qprects_size, vsi->qprects_meta_size);
+			vsi->meta_addr,
+			vsi->qpmap_addr,
+			vsi->qpmap_size);
 	} else {
 		mtk_vcodec_debug(vcu, "frm_buf is null");
 	}
 
 	if (bs_buf) {
-		vsi->venc.bs_addr = bs_buf->dma_addr;
 		vsi->venc.bs_dma = bs_buf->dma_addr;
+		out.bs_addr = (__u32)bs_buf->dma_addr;
 		out.bs_size = bs_buf->size;
 
 		if (vsi->config.svp_mode) {

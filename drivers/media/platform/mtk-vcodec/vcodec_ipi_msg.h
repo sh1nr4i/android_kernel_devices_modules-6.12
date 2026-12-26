@@ -333,8 +333,20 @@ struct vdec_pic_info {
 	__u32 field;
 };
 
+/* Stock 5.10 v3avpud VSI pic info omits field (0x3c bytes). */
+struct vdec_pic_info_510 {
+	__u32 pic_w;
+	__u32 pic_h;
+	__u32 buf_w;
+	__u32 buf_h;
+	__u32 fb_sz[VIDEO_MAX_PLANES];
+	__u32 bitdepth;
+	__u32 layout_mode;
+	__u32 fourcc;
+};
+
 /**
- * struct vdec_dec_info - decode information
+ * struct vdec_dec_info - decode information (aligned to stock 5.10 v3avpud, 0xc8 bytes)
  * @dpb_sz		: decoding picture buffer size
  * @vdec_changed_info  : some changed flags
  * @bs_dma		: Input bit-stream buffer dma address
@@ -344,23 +356,28 @@ struct vdec_pic_info {
  * @vdec_bs_va		: VDEC bitstream buffer struct virtual address
  * @vdec_fb_va		: VDEC frame buffer struct virtual address
  * @fb_num_planes	: frame buffer plane count
- * @reserved		: reserved variable for 64bit align
+ * @index		: frame buffer index
+ * @wait_rdy		: reserved/wait_rdy (0xb0)
+ * @error_map		: error map (0xb4)
+ * @timestamp		: frame timestamp (0xb8)
+ * @queued_frame_buf_count : queued frame buffer count (0xc0)
  */
 struct vdec_dec_info {
 	__u32 dpb_sz;
 	__u32 vdec_changed_info;
 	__u64 bs_dma;
 	__u64 bs_fd;
-	__u64 bs_non_acp_dma; // for acp debug
 	__u64 fb_dma[VIDEO_MAX_PLANES];
 	__u64 fb_fd[VIDEO_MAX_PLANES];
 	__u64 vdec_bs_va;
 	__u64 vdec_fb_va;
 	__u32 fb_num_planes;
 	__u32 index;
+	__u32 wait_rdy;
 	__u32 error_map;
-	__u32 error_code[MTK_VDEC_HW_NUM];
 	__u64 timestamp;
+	__u32 queued_frame_buf_count;
+	__u32 reserved_end;
 };
 
 #define HDR10_PLUS_MAX_SIZE              (128)

@@ -32,6 +32,20 @@ struct vdec_inst {
 	struct mutex list_disp_fb_lock;
 	struct ring_fb_list list_free_fb;
 	struct mutex list_free_fb_lock;
+
+	/* Kernel-private state kept outside stock 5.10 VSI layout. */
+	struct mtk_dec_params dec_params;
+	struct hdr10plus_info hdr10plus_buf;
+	struct v4l2_vdec_hdr10_info hdr10_info;
+	bool hdr10_info_valid;
+	__u8 trick_mode;
+	__u8 flush_type;
+	__u8 in_group;
+	struct vdec_resource_info res_info;
+	struct v4l2_vdec_bandwidth_info bandwidth_info;
+	bool drv_started;
+	unsigned int pending_set_params;
+	__u32 pending_total_fb_cnt;
 };
 
 /**
