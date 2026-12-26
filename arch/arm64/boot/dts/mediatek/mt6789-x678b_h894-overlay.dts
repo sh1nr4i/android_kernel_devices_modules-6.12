@@ -948,6 +948,14 @@
 
 		__overlay__ {
 
+			irq_nfc: irq_nfc {
+				compatible = "mediatek,irq_nfc-eint";
+				interrupt-parent = <&pio>;
+				interrupts = <0x01 0x04>;
+				status = "okay";
+				phandle = <0x6c>;
+			};
+
 			fingerprint: fingerprint {
 				compatible = "tran_fp";
 				interrupt-parent = <&pio>;
@@ -1067,14 +1075,6 @@
 				nxp,pn544-irq = <&pio>, <0x01 0x00>;
 				nxp,pn544-ven = <&pio>, <0x2c 0x00>;
 				nxp,pn544-fw-dwnld = <&pio>, <0x0a 0x00>;
-			};
-
-			irq_nfc: irq_nfc {
-				compatible = "mediatek,irq_nfc-eint";
-				interrupt-parent = <&pio>;
-				interrupts = <0x01 0x04>;
-				status = "okay";
-				phandle = <0x6c>;
 			};
 
 			fs15xx_pa@34 {
@@ -2550,7 +2550,7 @@
 		gps_l5_lna_pins_ol = "/fragment@21/__overlay__/gps_l5_lna@0";
 		gps_l5_lna_pins_dsp_ctrl = "/fragment@21/__overlay__/gps_l5_lna@1";
 		gps_l5_lna_pins_oh = "/fragment@21/__overlay__/gps_l5_lna@2";
-		irq_nfc = "/fragment@23/__overlay__/irq_nfc";
+		irq_nfc = "/fragment@20/__overlay__/irq_nfc";
 		ctp_pins_default = "/fragment@25/__overlay__/eintdefault";
 		ctp_ts_int_active = "/fragment@25/__overlay__/int_active";
 		ctp_ts_reset_active = "/fragment@25/__overlay__/reset_active";
@@ -2587,7 +2587,7 @@
 	};
 
 	__fixups__ {
-		pio = "/fragment@0:target:0", "/fragment@5:target:0", "/fragment@8:target:0", "/fragment@10:target:0", "/fragment@16:target:0", "/fragment@19/__overlay__/panel1@0:avdd-gpios:0", "/fragment@19/__overlay__/panel1@0:dvdd-gpios:0", "/fragment@19/__overlay__/panel1@0:vci-gpios:0", "/fragment@19/__overlay__/panel1@0:reset-gpios:0", "/fragment@20/__overlay__/fingerprint:interrupt-parent:0", "/fragment@21:target:0", "/fragment@23/__overlay__/nfc_nxp@28:nxp,pn544-irq:0", "/fragment@23/__overlay__/nfc_nxp@28:nxp,pn544-ven:0", "/fragment@23/__overlay__/nfc_nxp@28:nxp,pn544-fw-dwnld:0", "/fragment@23/__overlay__/irq_nfc:interrupt-parent:0", "/fragment@24/__overlay__/focaltech@38:interrupt-parent:0", "/fragment@24/__overlay__/focaltech@38:focaltech,reset-gpio:0", "/fragment@24/__overlay__/focaltech@38:focaltech,avdd-gpio:0", "/fragment@24/__overlay__/focaltech@38:focaltech,irq-gpio:0", "/fragment@25:target:0", "/fragment@26/__overlay__/awinic_haptic@58:reset-gpio:0", "/fragment@26/__overlay__/awinic_haptic@58:irq-gpio:0", "/fragment@27/__overlay__/fingerprint@0:interrupt-parent:0", "/fragment@27/__overlay__/fingerprint@0:irq-gpio-std:0", "/fragment@27/__overlay__/fingerprint@0:reset-gpio-std:0", "/fragment@27/__overlay__/fingerprint@0:tran,gpio_pwr-std:0", "/fragment@28:target:0", "/fragment@31/__overlay__/usb_type_c@4e:rt1711pd,intr_gpio:0", "/fragment@32/__overlay__/rt-swchg@53:interrupts-extended:0", "/fragment@32/__overlay__/rt-swchg@53:hvdcp20_dp_gpio:0", "/fragment@32/__overlay__/rt-swchg@53:tc30_dm_gpio:0", "/fragment@36/__overlay__/hl7138_slave@66:hl7138,intr-gpios:0", "/fragment@36/__overlay__/hl7138_slave_slave@67:hl7138,intr-gpios:0", "/fragment@37/__overlay__/hl7138_master@55:hl7138,intr-gpios:0", "/fragment@38/__overlay__/hl7139_slave_change@54:hl7138,intr-gpios:0", "/fragment@39:target:0", "/fragment@40/__overlay__/mt5728@2b:powergood-gpios:0", "/fragment@40/__overlay__/mt5728@2b:eint_wpc-gpios:0", "/fragment@40/__overlay__/mt5728@2b:wired-gpios:0", "/fragment@43:target:0", "/fragment@46:target:0", "/fragment@53/__overlay__:GPIO_SIM1_HOT_PLUG:0", "/fragment@53/__overlay__:GPIO_SIM1_SCLK:0", "/fragment@53/__overlay__:GPIO_SIM1_SRST:0", "/fragment@53/__overlay__:GPIO_SIM1_SIO:0", "/fragment@53/__overlay__:GPIO_SIM2_SCLK:0", "/fragment@53/__overlay__:GPIO_SIM2_SRST:0", "/fragment@53/__overlay__:GPIO_SIM2_SIO:0", "/fragment@55/__overlay__:interrupt-parent:0", "/fragment@56/__overlay__:interrupt-parent:0", "/fragment@57/__overlay__:interrupt-parent:0";
+		pio = "/fragment@0:target:0", "/fragment@5:target:0", "/fragment@8:target:0", "/fragment@10:target:0", "/fragment@16:target:0", "/fragment@19/__overlay__/panel1@0:avdd-gpios:0", "/fragment@19/__overlay__/panel1@0:dvdd-gpios:0", "/fragment@19/__overlay__/panel1@0:vci-gpios:0", "/fragment@19/__overlay__/panel1@0:reset-gpios:0", "/fragment@20/__overlay__/fingerprint:interrupt-parent:0", "/fragment@21:target:0", "/fragment@23/__overlay__/nfc_nxp@28:nxp,pn544-irq:0", "/fragment@23/__overlay__/nfc_nxp@28:nxp,pn544-ven:0", "/fragment@23/__overlay__/nfc_nxp@28:nxp,pn544-fw-dwnld:0", "/fragment@20/__overlay__/irq_nfc:interrupt-parent:0", "/fragment@24/__overlay__/focaltech@38:interrupt-parent:0", "/fragment@24/__overlay__/focaltech@38:focaltech,reset-gpio:0", "/fragment@24/__overlay__/focaltech@38:focaltech,avdd-gpio:0", "/fragment@24/__overlay__/focaltech@38:focaltech,irq-gpio:0", "/fragment@25:target:0", "/fragment@26/__overlay__/awinic_haptic@58:reset-gpio:0", "/fragment@26/__overlay__/awinic_haptic@58:irq-gpio:0", "/fragment@27/__overlay__/fingerprint@0:interrupt-parent:0", "/fragment@27/__overlay__/fingerprint@0:irq-gpio-std:0", "/fragment@27/__overlay__/fingerprint@0:reset-gpio-std:0", "/fragment@27/__overlay__/fingerprint@0:tran,gpio_pwr-std:0", "/fragment@28:target:0", "/fragment@31/__overlay__/usb_type_c@4e:rt1711pd,intr_gpio:0", "/fragment@32/__overlay__/rt-swchg@53:interrupts-extended:0", "/fragment@32/__overlay__/rt-swchg@53:hvdcp20_dp_gpio:0", "/fragment@32/__overlay__/rt-swchg@53:tc30_dm_gpio:0", "/fragment@36/__overlay__/hl7138_slave@66:hl7138,intr-gpios:0", "/fragment@36/__overlay__/hl7138_slave_slave@67:hl7138,intr-gpios:0", "/fragment@37/__overlay__/hl7138_master@55:hl7138,intr-gpios:0", "/fragment@38/__overlay__/hl7139_slave_change@54:hl7138,intr-gpios:0", "/fragment@39:target:0", "/fragment@40/__overlay__/mt5728@2b:powergood-gpios:0", "/fragment@40/__overlay__/mt5728@2b:eint_wpc-gpios:0", "/fragment@40/__overlay__/mt5728@2b:wired-gpios:0", "/fragment@43:target:0", "/fragment@46:target:0", "/fragment@53/__overlay__:GPIO_SIM1_HOT_PLUG:0", "/fragment@53/__overlay__:GPIO_SIM1_SCLK:0", "/fragment@53/__overlay__:GPIO_SIM1_SRST:0", "/fragment@53/__overlay__:GPIO_SIM1_SIO:0", "/fragment@53/__overlay__:GPIO_SIM2_SCLK:0", "/fragment@53/__overlay__:GPIO_SIM2_SRST:0", "/fragment@53/__overlay__:GPIO_SIM2_SIO:0", "/fragment@55/__overlay__:interrupt-parent:0", "/fragment@56/__overlay__:interrupt-parent:0", "/fragment@57/__overlay__:interrupt-parent:0";
 		kd_camera_hw1 = "/fragment@1:target:0";
 		i2c2 = "/fragment@2:target:0";
 		i2c4 = "/fragment@3:target:0";
