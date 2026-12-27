@@ -540,7 +540,7 @@ skip_get_psy:
 		struct power_supply_config psy_cfg = { .drv_data = mci };
 
 		mci->psy_desc.name = "mtk_charger_type";
-		mci->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+		mci->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
 		mci->psy_desc.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 					  BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 					  BIT(POWER_SUPPLY_USB_TYPE_DCP) |

@@ -180,12 +180,16 @@ int vcu_dec_ipi_handler(void *data, unsigned int len, void *priv)
 		sizeof(struct vdec_vcu_ipi_query_cap_ack) > SHARE_BUF_SIZE);
 	BUILD_BUG_ON(
 		sizeof(struct vdec_vcu_ipi_query_cap_ack) > SHARE_BUF_SIZE);
+	BUILD_BUG_ON(VCU_IPIMSG_DEC_GET_FRAME_BUFFER != 0xC008);
+	BUILD_BUG_ON(VCU_IPIMSG_DEC_CHECK_CODEC_ID != 0xC009);
 
 	VCU_FPTR(vcu_get_task)(&task, 0);
 	if (msg == NULL || task == NULL ||
 	   task->tgid != current->tgid ||
 	   msg->ap_inst_addr == 0) {
 		VCU_FPTR(vcu_put_task)();
+		if (msg != NULL && msg->msg_id == VCU_IPIMSG_DEC_CHECK_CODEC_ID)
+			msg->status = -1;
 		ret = -EINVAL;
 		return ret;
 	}
@@ -206,6 +210,8 @@ int vcu_dec_ipi_handler(void *data, unsigned int len, void *priv)
 	if (!msg_valid) {
 		mtk_v4l2_err(" msg vcu not exist %d\n", msg_ctx_id);
 		mutex_unlock(&dev->ctx_mutex);
+		if (msg->msg_id == VCU_IPIMSG_DEC_CHECK_CODEC_ID)
+			msg->status = -1;
 		return -EINVAL;
 	}
 	mutex_unlock(&dev->ctx_mutex);
@@ -213,6 +219,8 @@ int vcu_dec_ipi_handler(void *data, unsigned int len, void *priv)
 	if (vcu->daemon_pid != current->tgid) {
 		pr_info("%s, vcu->daemon_pid:%d != current %d\n",
 			__func__, vcu->daemon_pid, current->tgid);
+		if (msg->msg_id == VCU_IPIMSG_DEC_CHECK_CODEC_ID)
+			msg->status = -1;
 		return 1;
 	}
 
@@ -220,8 +228,11 @@ int vcu_dec_ipi_handler(void *data, unsigned int len, void *priv)
 	mtk_vcodec_debug(vcu, "+ id=%X status = %d vcu:%p\n",
 		msg->msg_id, msg->status, vcu);
 
-	if (vcu->abort)
+	if (vcu->abort) {
+		if (msg->msg_id == VCU_IPIMSG_DEC_CHECK_CODEC_ID)
+			msg->status = -1;
 		return -EINVAL;
+	}
 
 	if (msg->msg_id == VCU_IPIMSG_DEC_CHECK_CODEC_ID) {
 
