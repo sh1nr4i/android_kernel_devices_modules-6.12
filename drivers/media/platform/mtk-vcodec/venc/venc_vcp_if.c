@@ -459,6 +459,7 @@ static int check_codec_id(struct venc_vcu_ipi_msg_common *msg, unsigned int fmt)
 		codec_id = VENC_H263;
 		break;
 	case V4L2_PIX_FMT_HEVC:
+	case V4L2_PIX_FMT_MTK_H265:
 		codec_id = VENC_H265;
 		break;
 	case V4L2_PIX_FMT_HEIF:
@@ -2277,7 +2278,7 @@ static int venc_vcp_set_param(unsigned long handle,
 		if (enc_prm->color_desc) {
 			memcpy(&inst->vsi->config.color_desc,
 				enc_prm->color_desc,
-				sizeof(struct v4l2_mtk_color_desc));
+				sizeof(struct v4l2_mtk_color_desc_510));
 		}
 
 		if (enc_prm->multi_ref) {
@@ -2304,6 +2305,7 @@ static int venc_vcp_set_param(unsigned long handle,
 			inst->vsi->config.profile = enc_prm->profile;
 			inst->vsi->config.level = enc_prm->level;
 		} else if (fmt == V4L2_PIX_FMT_HEVC ||
+				fmt == V4L2_PIX_FMT_MTK_H265 ||
 				fmt == V4L2_PIX_FMT_HEIF) {
 			inst->vsi->config.profile =
 				venc_h265_get_profile(inst, enc_prm->profile);
@@ -2339,7 +2341,7 @@ static int venc_vcp_set_param(unsigned long handle,
 			return -EINVAL;
 
 		memcpy(&inst->vsi->config.color_desc, enc_prm->color_desc,
-			sizeof(struct v4l2_mtk_color_desc));
+			sizeof(struct v4l2_mtk_color_desc_510));
 		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_PROPERTY:

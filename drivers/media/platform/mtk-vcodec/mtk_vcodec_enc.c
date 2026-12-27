@@ -590,7 +590,7 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 		p->bitrate = ctrl->val;
 		ctx->param_change |= MTK_ENCODE_PARAM_BITRATE;
 		break;
-	case V4L2_CID_MTK_VIDEO_SEC_MODE: {
+	case V4L2_CID_MTK_VIDEO_SEC_ENCODE: {
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 		struct vb2_queue *dst_vq;
 
@@ -610,7 +610,7 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 #endif
 		p->svp_mode = ctrl->val;
 		ctx->param_change |= MTK_ENCODE_PARAM_SEC_ENCODE;
-		mtk_v4l2_debug(0, "[%d] V4L2_CID_MTK_VIDEO_SEC_MODE id %d val %d array[0] %d array[1] %d",
+		mtk_v4l2_debug(0, "[%d] V4L2_CID_MTK_VIDEO_SEC_ENCODE id %d val %d array[0] %d array[1] %d",
 			ctx->id, ctrl->id, ctrl->val,
 		ctrl->p_new.p_u32[0], ctrl->p_new.p_u32[1]);
 		break;
@@ -652,7 +652,7 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 		mtk_v4l2_debug(2, "V4L2_CID_MPEG_VIDEO_HEVC_PROFILE val = %d",
 			       ctrl->val);
 		if (!vidioc_venc_check_supported_profile_level(
-				V4L2_PIX_FMT_HEVC, ctrl->val, 1))
+				V4L2_PIX_FMT_MTK_H265, ctrl->val, 1))
 			return -EINVAL;
 		p->profile = ctrl->val;
 		break;
@@ -676,7 +676,7 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 		mtk_v4l2_debug(2, "V4L2_CID_MPEG_VIDEO_HEVC_LEVEL val = %d",
 			       ctrl->val);
 		if (!vidioc_venc_check_supported_profile_level(
-				V4L2_PIX_FMT_HEVC, ctrl->val, 0))
+				V4L2_PIX_FMT_MTK_H265, ctrl->val, 0))
 			return -EINVAL;
 		p->level = ctrl->val;
 		break;
@@ -771,9 +771,9 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 		p->prependheader = ctrl->val;
 		ctx->param_change |= MTK_ENCODE_PARAM_PREPEND_SPSPPS_TO_IDR;
 		break;
-	case V4L2_CID_MTK_VIDEO_OPERATING_RATE:
+	case V4L2_CID_MTK_VIDEO_ENC_OPERATION_RATE:
 		mtk_v4l2_debug(2,
-			"V4L2_CID_MTK_VIDEO_OPERATING_RATE: %d",
+			"V4L2_CID_MTK_VIDEO_ENC_OPERATION_RATE: %d",
 			ctrl->val);
 		p->operationrate = ctrl->val;
 		ctx->param_change |= MTK_ENCODE_PARAM_OPERATION_RATE;
@@ -803,8 +803,9 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 		mtk_v4l2_debug(2,
 			"V4L2_CID_MTK_VIDEO_COLOR_DESC: 0x%x",
 			ctrl->val);
+		memset(&p->color_desc, 0, sizeof(p->color_desc));
 		memcpy(&p->color_desc, ctrl->p_new.p_u32,
-		sizeof(struct v4l2_mtk_color_desc));
+		       sizeof(struct v4l2_mtk_color_desc_510));
 		ctx->param_change |= MTK_ENCODE_PARAM_COLOR_DESC;
 		break;
 	case V4L2_CID_MTK_VIDEO_ENC_MAX_WIDTH:
@@ -3003,6 +3004,7 @@ static int vb2ops_venc_start_streaming(struct vb2_queue *q, unsigned int count)
 	if (ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_H264) {
 		slb_ex_res_thresh = ctx->dev->enc_slb_extra_res_thresh[0];
 	} else if (ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEVC ||
+		ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_MTK_H265 ||
 		ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEIF) {
 		slb_ex_res_thresh = ctx->dev->enc_slb_extra_res_thresh[1];
 	}
@@ -3103,6 +3105,7 @@ static int vb2ops_venc_start_streaming(struct vb2_queue *q, unsigned int count)
 
 	if ((ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_H264 ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEVC ||
+	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_MTK_H265 ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEIF ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_MPEG4) &&
 	    (ctx->enc_params.seq_hdr_mode !=
@@ -4031,6 +4034,7 @@ static void m2mops_venc_device_run(void *priv)
 
 	if ((ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_H264 ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEVC ||
+	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_MTK_H265 ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEIF ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_MPEG4 ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_H263) &&
@@ -4338,7 +4342,7 @@ int mtk_vcodec_enc_ctrls_setup(struct mtk_vcodec_ctx *ctx)
 	mtk_vcodec_enc_custom_ctrls_check(handler, &cfg, NULL);
 
 	memset(&cfg, 0, sizeof(cfg));
-	cfg.id = V4L2_CID_MTK_VIDEO_OPERATING_RATE;
+	cfg.id = V4L2_CID_MTK_VIDEO_ENC_OPERATION_RATE;
 	cfg.type = V4L2_CTRL_TYPE_INTEGER;
 	cfg.flags = V4L2_CTRL_FLAG_WRITE_ONLY;
 	cfg.name = "Video encode operation rate";
@@ -4383,7 +4387,7 @@ int mtk_vcodec_enc_ctrls_setup(struct mtk_vcodec_ctx *ctx)
 	cfg.step = 1;
 	cfg.def = 0;
 	cfg.ops = ops;
-	cfg.dims[0] = (sizeof(struct v4l2_mtk_color_desc)/sizeof(u32));
+	cfg.dims[0] = (sizeof(struct v4l2_mtk_color_desc_510)/sizeof(u32));
 	mtk_vcodec_enc_custom_ctrls_check(handler, &cfg, NULL);
 
 	memset(&cfg, 0, sizeof(cfg));
@@ -4462,7 +4466,7 @@ int mtk_vcodec_enc_ctrls_setup(struct mtk_vcodec_ctx *ctx)
 	mtk_vcodec_enc_custom_ctrls_check(handler, &cfg, NULL);
 
 	memset(&cfg, 0, sizeof(cfg));
-	cfg.id = V4L2_CID_MTK_VIDEO_SEC_MODE;
+	cfg.id = V4L2_CID_MTK_VIDEO_SEC_ENCODE;
 	cfg.type = V4L2_CTRL_TYPE_INTEGER;
 	cfg.flags = V4L2_CTRL_FLAG_WRITE_ONLY;
 	cfg.name = "Video Sec Encode path";

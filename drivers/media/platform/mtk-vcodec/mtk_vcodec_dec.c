@@ -3141,6 +3141,7 @@ static int vidioc_enum_fmt(struct mtk_vcodec_ctx *ctx, struct v4l2_fmtdesc *f,
 		f->pixelformat == V4L2_PIX_FMT_VP8 ||
 		f->pixelformat == V4L2_PIX_FMT_H264 ||
 		f->pixelformat == V4L2_PIX_FMT_HEVC ||
+		f->pixelformat == V4L2_PIX_FMT_MTK_H265 ||
 		f->pixelformat == V4L2_PIX_FMT_VP9 ||
 		f->pixelformat == V4L2_PIX_FMT_AV1)
 		f->flags |= V4L2_FMT_FLAG_DYN_RESOLUTION;
@@ -4894,7 +4895,6 @@ static int mtk_vdec_g_v_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct mtk_vcodec_ctx *ctx = ctrl_to_ctx(ctrl);
 	int ret = 0;
-	struct v4l2_mtk_color_desc *color_desc;
 
 	switch (ctrl->id) {
 	case V4L2_CID_MIN_BUFFERS_FOR_CAPTURE:
@@ -4905,14 +4905,19 @@ static int mtk_vdec_g_v_ctrl(struct v4l2_ctrl *ctrl)
 			ctrl->val = 0;
 		}
 		break;
-	case V4L2_CID_MTK_VIDEO_COLOR_DESC:
-		color_desc = (struct v4l2_mtk_color_desc *)ctrl->p_new.p_u32;
-		if (vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, color_desc)
+	case V4L2_CID_MTK_VIDEO_COLOR_DESC: {
+		struct v4l2_mtk_color_desc color_desc;
+
+		if (vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, &color_desc)
 		    != 0) {
 			mtk_v4l2_err("[%d] Error!! Cannot get param", ctx->id);
 			ret = -EINVAL;
+		} else {
+			memcpy(ctrl->p_new.p_u32, &color_desc,
+			       sizeof(struct v4l2_mtk_color_desc_510));
 		}
 		break;
+	}
 	case V4L2_CID_MTK_VIDEO_CONTEXT_ID:
 		ctrl->val = ctx->id;
 		break;
@@ -5057,7 +5062,7 @@ static int mtk_vdec_s_ctrl(struct v4l2_ctrl *ctrl)
 		ctx->dec_params.decode_mode = ctrl->val;
 		ctx->dec_params.dec_param_change |= MTK_DEC_PARAM_DECODE_MODE;
 		break;
-	case V4L2_CID_MTK_VIDEO_SEC_MODE: {
+	case V4L2_CID_MTK_VIDEO_SEC_DECODE: {
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 		struct vb2_queue *src_vq;
 
@@ -5076,10 +5081,21 @@ static int mtk_vdec_s_ctrl(struct v4l2_ctrl *ctrl)
 		}
 #endif
 		ctx->dec_params.svp_mode = (__u8)ctrl->val;
-		mtk_v4l2_debug(ctrl->val ? 0 : 1, "[%d] V4L2_CID_MTK_VIDEO_SEC_MODE id %d val %d",
+		mtk_v4l2_debug(ctrl->val ? 0 : 1, "[%d] V4L2_CID_MTK_VIDEO_SEC_DECODE id %d val %d",
 			ctx->id, ctrl->id, ctrl->val);
 		break;
 	}
+	case V4L2_CID_MTK_VIDEO_DEC_FRAME_SIZE:
+		if (ctx->dec_params.fixed_max_frame_size_width == 0) {
+			ctx->dec_params.fixed_max_frame_size_width = ctrl->val;
+		} else if (ctx->dec_params.fixed_max_frame_size_height == 0) {
+			ctx->dec_params.fixed_max_frame_size_height = ctrl->val;
+		} else {
+			ctx->dec_params.fixed_max_frame_size_width = ctrl->val;
+			ctx->dec_params.fixed_max_frame_size_height = 0;
+		}
+		ctx->dec_params.dec_param_change |= MTK_DEC_PARAM_FIXED_MAX_FRAME_SIZE;
+		break;
 	case V4L2_CID_MTK_VIDEO_DEC_FIXED_MAX_FRAME_BUFFER:
 		ctx->dec_params.fixed_max_frame_size_width = ctrl->p_new.p_u32[0];
 		ctx->dec_params.fixed_max_frame_size_height = ctrl->p_new.p_u32[1];
@@ -5349,7 +5365,7 @@ int mtk_vcodec_dec_ctrls_setup(struct mtk_vcodec_ctx *ctx)
 	cfg.step = 1;
 	cfg.def = 0;
 	cfg.ops = ops;
-	cfg.dims[0] = (sizeof(struct v4l2_mtk_color_desc)/sizeof(u32));
+	cfg.dims[0] = (sizeof(struct v4l2_mtk_color_desc_510)/sizeof(u32));
 	mtk_vcodec_dec_custom_ctrls_check(handler, &cfg, NULL);
 
 	memset(&cfg, 0, sizeof(cfg));
@@ -5402,12 +5418,24 @@ int mtk_vcodec_dec_ctrls_setup(struct mtk_vcodec_ctx *ctx)
 	mtk_vcodec_dec_custom_ctrls_check(handler, &cfg, NULL);
 
 	memset(&cfg, 0, sizeof(cfg));
-	cfg.id = V4L2_CID_MTK_VIDEO_SEC_MODE;
+	cfg.id = V4L2_CID_MTK_VIDEO_SEC_DECODE;
 	cfg.type = V4L2_CTRL_TYPE_INTEGER;
 	cfg.flags = V4L2_CTRL_FLAG_WRITE_ONLY;
 	cfg.name = "Video Sec Decode path";
 	cfg.min = 0;
 	cfg.max = 32;
+	cfg.step = 1;
+	cfg.def = 0;
+	cfg.ops = ops;
+	mtk_vcodec_dec_custom_ctrls_check(handler, &cfg, NULL);
+
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.id = V4L2_CID_MTK_VIDEO_DEC_FRAME_SIZE;
+	cfg.type = V4L2_CTRL_TYPE_INTEGER;
+	cfg.flags = V4L2_CTRL_FLAG_WRITE_ONLY;
+	cfg.name = "Video frame size";
+	cfg.min = 0;
+	cfg.max = 65535;
 	cfg.step = 1;
 	cfg.def = 0;
 	cfg.ops = ops;

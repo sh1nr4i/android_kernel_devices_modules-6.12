@@ -608,6 +608,7 @@ static int check_codec_id(struct vdec_vcu_ipi_ack *msg, unsigned int fmt, unsign
 		codec_id = VDEC_H264;
 		break;
 	case V4L2_PIX_FMT_HEVC:
+	case V4L2_PIX_FMT_MTK_H265:
 		codec_id = VDEC_H265;
 		break;
 	case V4L2_PIX_FMT_HEIF:
@@ -2086,7 +2087,8 @@ get_fb:
 static void get_color_desc(struct vdec_inst *inst, struct v4l2_mtk_color_desc *color_desc)
 {
 	inst->vcu.ctx = inst->ctx;
-	memcpy(color_desc, &inst->vsi->color_desc, sizeof(*color_desc));
+	memset(color_desc, 0, sizeof(*color_desc));
+	memcpy(color_desc, &inst->vsi->color_desc, sizeof(struct v4l2_mtk_color_desc_510));
 }
 
 static void get_aspect_ratio(struct vdec_inst *inst, unsigned int *aspect_ratio)
