@@ -140,10 +140,14 @@ static int register_tcp_pacing_sysctl(void)
 
 static inline unsigned long ccmni_steer_rps(unsigned long rps_value)
 {
-	/* Steer modem RX softirq onto Little cores 1..5, off IRQ-heavy CPU0 and Big 6..7. */
-	unsigned long masked = rps_value & 0x3EUL;
+	/*
+	 * Steer modem RX softirq onto Little cores 1..3 (0x0E), off
+	 * IRQ-heavy CPU0 and Big 6..7, avoiding waking all 5 Little cores
+	 * on light/moderate cellular traffic.
+	 */
+	unsigned long masked = rps_value & 0x0EUL;
 
-	return masked ? masked : rps_value;
+	return masked ? masked : (rps_value & 0x3EUL ? (rps_value & 0x3EUL) : rps_value);
 }
 
 void ccmni_set_init_rps(unsigned long rps_value)
@@ -584,7 +588,7 @@ static int ccmni_open(struct net_device *dev)
 	if (g_init_rps_value)
 		set_rps_map(dev->_rx, ccmni_steer_rps(g_init_rps_value));
 	else
-		set_rps_map(dev->_rx, 0x3E);
+		set_rps_map(dev->_rx, 0x0E);
 	queue_delayed_work(ccmni->worker,
 				&ccmni->pkt_queue_work,
 				msecs_to_jiffies(500));
@@ -594,7 +598,7 @@ static int ccmni_open(struct net_device *dev)
 		dev->name, atomic_read(&ccmni->usage),
 		atomic_read(&ccmni_tmp->usage),
 		ccmni_ctl_blk->ccci_cfg->md_ability,
-		dev->features, gro_flush_timer, ccmni->flt_cnt, g_init_rps_value ? ccmni_steer_rps(g_init_rps_value) : 0x3E);
+		dev->features, gro_flush_timer, ccmni->flt_cnt, g_init_rps_value ? ccmni_steer_rps(g_init_rps_value) : 0x0E);
 
 	return 0;
 }

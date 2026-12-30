@@ -1596,7 +1596,14 @@ static int dpmaif_rxq_sw_init(struct dpmaif_rx_queue *rxq)
 	rxq->rxq_push_thread = kthread_run(dpmaif_rxq_push_thread,
 			rxq, "dpmaif_rxq%d_push", rxq->index);
 	if (!IS_ERR(rxq->rxq_push_thread)) {
-		sched_set_fifo_low(rxq->rxq_push_thread);
+		/*
+		 * Keep dpmaif_rxq_push_thread on CFS (SCHED_NORMAL) with
+		 * modest priority boost instead of SCHED_FIFO: RT scheduling
+		 * pins the shared Little cluster (CPU0-5) to max frequency
+		 * via uclamp/schedutil on every wakeup during cellular data,
+		 * causing excessive heat (~44C+) and battery drain.
+		 */
+		set_user_nice(rxq->rxq_push_thread, -5);
 		if (nr_cpu_ids >= 8) {
 			struct cpumask tmask;
 			int c;
