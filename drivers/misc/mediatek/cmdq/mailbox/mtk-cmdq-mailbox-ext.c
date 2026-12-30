@@ -3856,6 +3856,35 @@ static struct platform_driver cmdq_drv = {
 	}
 };
 
+/*
+ * cmdq-sec-drv is not built on X678B (non-secure GCE only). Without a bound
+ * driver on gce_mbox_sec@10228000, fw_devlink holds mdp@1f000000 (/dev/mtk_mdp),
+ * aie@1b001000 (/dev/camera-fdvt), and vcu@16000000 (/dev/vcu) until the 10s
+ * deferred_probe_timeout expires—after init.mt6789.rc's chmod/chown has already
+ * run, leaving /dev/mtk_mdp and /dev/camera-fdvt stuck at 0600 root:root and
+ * breaking camerahalserver (DpCommandQueue execute failed / P2A timeout).
+ * All consumers already handle cmdq_mbox_create() returning NULL cleanly.
+ */
+static int cmdq_sec_stub_probe(struct platform_device *pdev)
+{
+	dev_info(&pdev->dev,
+		 "cmdq-sec-drv disabled; binding stub for fw_devlink consumers\n");
+	return 0;
+}
+
+static const struct of_device_id cmdq_sec_stub_of_ids[] = {
+	{ .compatible = "mediatek,mailbox-gce-sec" },
+	{}
+};
+
+static struct platform_driver cmdq_sec_stub_drv = {
+	.probe = cmdq_sec_stub_probe,
+	.driver = {
+		.name = "mtk_cmdq_sec_stub",
+		.of_match_table = cmdq_sec_stub_of_ids,
+	},
+};
+
 static __init int cmdq_drv_init(void)
 {
 	u32 err = 0;
@@ -3868,6 +3897,9 @@ static __init int cmdq_drv_init(void)
 		cmdq_err("platform driver register failed:%d", err);
 		return err;
 	}
+	err = platform_driver_register(&cmdq_sec_stub_drv);
+	if (err)
+		cmdq_err("sec stub driver register failed:%d", err);
 	cmdq_helper_init();
 
 	return 0;

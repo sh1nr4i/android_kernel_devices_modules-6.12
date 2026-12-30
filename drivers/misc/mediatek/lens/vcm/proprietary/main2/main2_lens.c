@@ -638,14 +638,26 @@ static int AF_i2c_probe(struct i2c_client *client)
 	return 0;
 }
 
+static bool g_af_i2c_registered;
+
 static int AF_probe(struct platform_device *pdev)
 {
-	return i2c_add_driver(&AF_i2c_driver);
+	int ret;
+
+	if (g_af_i2c_registered)
+		return 0;
+	ret = i2c_add_driver(&AF_i2c_driver);
+	if (!ret)
+		g_af_i2c_registered = true;
+	return ret;
 }
 
 static void AF_remove(struct platform_device *pdev)
 {
-	i2c_del_driver(&AF_i2c_driver);
+	if (g_af_i2c_registered) {
+		i2c_del_driver(&AF_i2c_driver);
+		g_af_i2c_registered = false;
+	}
 }
 
 static int AF_suspend(struct platform_device *pdev, pm_message_t mesg)

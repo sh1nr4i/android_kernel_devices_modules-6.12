@@ -2166,11 +2166,15 @@ static int mtk_jpeg_probe(struct platform_device *pdev)
 	jpeg->variant = of_device_get_match_data(jpeg->dev);
 	INIT_DELAYED_WORK(&jpeg->job_timeout_work, mtk_jpeg_job_timeout_work);
 
-	ret = of_property_read_u32(pdev->dev.of_node, "support-34bits", &jpeg->support_34bits);
-	pr_info("%s  ret: %d  support_34bit: %u", __func__, ret, jpeg->support_34bits);
-	if (ret != 0) {
-		dev_info(&pdev->dev, "default for support-34bits");
-		jpeg->support_34bits = MTK_JPEG_SUPPORT_34BITS;
+	if (of_device_is_compatible(pdev->dev.of_node, "mediatek,mtk-jpgenc-32bit")) {
+		jpeg->support_34bits = MTK_JPEG_NON_SUPPORT_34BITS;
+	} else {
+		ret = of_property_read_u32(pdev->dev.of_node, "support-34bits", &jpeg->support_34bits);
+		pr_info("%s  ret: %d  support_34bit: %u", __func__, ret, jpeg->support_34bits);
+		if (ret != 0) {
+			dev_info(&pdev->dev, "default for support-34bits");
+			jpeg->support_34bits = MTK_JPEG_SUPPORT_34BITS;
+		}
 	}
 	dev_info(&pdev->dev, "use 34bits %d", jpeg->support_34bits);
 
@@ -2312,6 +2316,14 @@ static int mtk_jpeg_probe(struct platform_device *pdev)
 		goto err_vfd_jpeg_register;
 	}
 
+	/*
+	 * Stock MT6789 mtk_jpeg.ko uses DMA_BIT_MASK(34) even for
+	 * mediatek,mtk-jpgenc-32bit because jpgenc@17030000 sits inside
+	 * dma-ranges = <0x01 0x00 0x01 0x00 0x01 0x00> (IOVA 4..8 GiB).
+	 * Keeping support_34bits = MTK_JPEG_NON_SUPPORT_34BITS preserves
+	 * the non-scaled DMA_ADDR0 file-size calculation, while a 32-bit
+	 * DMA mask makes iommu_dma_alloc_iova() reject every QBUF (-EINVAL).
+	 */
 	ret = dma_set_mask_and_coherent(jpeg->smmu_dev, DMA_BIT_MASK(34));
 	if (ret) {
 		dev_info(&pdev->dev, "34-bit DMA enable failed\n");
@@ -2503,6 +2515,10 @@ static const struct of_device_id mtk_jpeg_match[] = {
 #endif
 	{
 		.compatible = "mediatek,mtk-jpgenc",
+		.data = &mtk_jpeg_drvdata,
+	},
+	{
+		.compatible = "mediatek,mtk-jpgenc-32bit",
 		.data = &mtk_jpeg_drvdata,
 	},
 	{

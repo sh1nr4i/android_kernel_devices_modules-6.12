@@ -451,23 +451,32 @@ static int emimpu_probe(struct platform_device *pdev)
 		return -ENXIO;
 	}
 
-	size = of_property_count_elems_of_size(emimpu_node,
-		"clear-md", sizeof(char));
-	if (size <= 0) {
-		dev_err(&pdev->dev, "No clear-md\n");
-		return -ENXIO;
-	}
-	mpu->clear_md_reg = devm_kmalloc(&pdev->dev,
-		size, GFP_KERNEL);
-	if (!(mpu->clear_md_reg))
-		return -ENOMEM;
-	mpu->clear_md_reg_cnt = size / sizeof(struct reg_info_t);
-	size >>= 2;
-	ret = of_property_read_u32_array(emimpu_node, "clear-md",
-		(unsigned int *)(mpu->clear_md_reg), size);
-	if (ret) {
-		dev_err(&pdev->dev, "No clear-md\n");
-		return -ENXIO;
+	{
+		const char *clear_md_prop = "clear-md";
+
+		size = of_property_count_elems_of_size(emimpu_node,
+			clear_md_prop, sizeof(char));
+		if (size <= 0) {
+			clear_md_prop = "clear_md";
+			size = of_property_count_elems_of_size(emimpu_node,
+				clear_md_prop, sizeof(char));
+		}
+		if (size <= 0) {
+			dev_err(&pdev->dev, "No clear-md\n");
+			return -ENXIO;
+		}
+		mpu->clear_md_reg = devm_kmalloc(&pdev->dev,
+			size, GFP_KERNEL);
+		if (!(mpu->clear_md_reg))
+			return -ENOMEM;
+		mpu->clear_md_reg_cnt = size / sizeof(struct reg_info_t);
+		size >>= 2;
+		ret = of_property_read_u32_array(emimpu_node, clear_md_prop,
+			(unsigned int *)(mpu->clear_md_reg), size);
+		if (ret) {
+			dev_err(&pdev->dev, "No clear-md\n");
+			return -ENXIO;
+		}
 	}
 
 	mpu->emi_cen_cnt = of_property_count_elems_of_size(
