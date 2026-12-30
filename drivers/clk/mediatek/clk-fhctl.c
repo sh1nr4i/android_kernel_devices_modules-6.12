@@ -169,14 +169,18 @@ static int NO_OPTIMIZE fh_plt_drv_probe(struct platform_device *pdev)
 
 	FHDBG("in\n");
 
-	register_fh_set_rate(mtk_fh_set_rate);
-
 	/* convert dt to data */
 	array = parse_dt(pdev);
 
 	/* init every subsys */
 	while (*init_call != NULL) {
-		(*init_call)(array);
+		int ret = (*init_call)(array);
+
+		if (ret == -EPROBE_DEFER) {
+			kfree(array);
+			set_dts_array(NULL);
+			return -EPROBE_DEFER;
+		}
 		init_call++;
 	}
 
@@ -194,14 +198,22 @@ static int NO_OPTIMIZE fh_plt_drv_probe(struct platform_device *pdev)
 		}
 	}
 
-	/* set _inited is the last step */
+	/* set _inited and register callback as the last step */
 	mb();
 	_inited = true;
+	register_fh_set_rate(mtk_fh_set_rate);
 
 	return 0;
 }
 
-static void fh_plt_drv_remove(struct platform_device *pdev) {}
+static void fh_plt_drv_remove(struct platform_device *pdev)
+{
+	_inited = false;
+	mb();
+	unregister_fh_set_rate();
+	kfree(get_dts_array());
+	set_dts_array(NULL);
+}
 
 static void fh_plt_drv_shutdown(struct platform_device *pdev)
 {

@@ -1257,6 +1257,7 @@ const struct mtk_mmsys_driver_data mt6789_mmsys_driver_data = {
 	.mode_tb = mt6789_mode_tb,
 	.sodi_config = mt6789_mtk_sodi_config,
 	.bypass_infra_ddr_control = true,
+	.pf_ts_type = IRQ_CMDQ_CB,
 };
 
 // mipi_tx
@@ -1336,7 +1337,10 @@ static int mtk_mipi_tx_pll_prepare_mt6789(struct clk_hw *hw)
 	mtk_mipi_tx_update_bits(mipi_tx, MIPITX_PLL_PWR,
 				FLD_AD_DSI_PLL_SDM_ISO_EN, 0);
 
-	tmp = _dsi_get_pcw_khz(rate_khz, txdiv);
+	if (rate_khz % 1000 == 0)
+		tmp = _dsi_get_pcw(rate_khz / 1000, txdiv);
+	else
+		tmp = _dsi_get_pcw_khz(rate_khz, txdiv);
 	writel(tmp, mipi_tx->regs + MIPITX_PLL_CON0);
 
 	mtk_mipi_tx_update_bits(mipi_tx, MIPITX_PLL_CON1,

@@ -746,11 +746,17 @@ static void mtk_rsz_addon_config(struct mtk_ddp_comp *comp,
 		rsz_config->tw[tile_idx].sub_offset =
 			addon_config->addon_rsz_config.rsz_param.sub_offset;
 	} else {
-		mtk_rsz_calc_tile_params(rsz_config->frm_in_w, rsz_config->frm_out_w,
-					 tile_mode, rsz_config->tw);
+		if (mtk_rsz_calc_tile_params(rsz_config->frm_in_w, rsz_config->frm_out_w,
+					 tile_mode, rsz_config->tw) < 0) {
+			kfree(rsz_config);
+			return;
+		}
 	}
-	mtk_rsz_calc_tile_params(rsz_config->frm_in_h, rsz_config->frm_out_h,
-				 tile_mode, rsz_config->th);
+	if (mtk_rsz_calc_tile_params(rsz_config->frm_in_h, rsz_config->frm_out_h,
+				 tile_mode, rsz_config->th) < 0) {
+		kfree(rsz_config);
+		return;
+	}
 
 	in_w = rsz_config->tw[tile_idx].in_len;
 	in_h = rsz_config->th[0].in_len;

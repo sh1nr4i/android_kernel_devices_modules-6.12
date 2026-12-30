@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -21,6 +22,13 @@
 #include <linux/workqueue.h>
 
 #include "flashlight-core.h"
+
+#ifndef FLASH_IOC_SET_CURRENT
+#define FLASH_IOC_SET_CURRENT              _IOR(FLASHLIGHT_MAGIC, 114, int)
+#endif
+#ifndef FLASH_IOC_GENERATE_DEV_PARA
+#define FLASH_IOC_GENERATE_DEV_PARA        _IOR(FLASHLIGHT_MAGIC, 251, int)
+#endif
 
 #define debug_mask ocp_debug_mask
 static int ocp_debug_mask;
@@ -76,20 +84,55 @@ struct ocp81375_dev {
 	int use_count;
 	struct mutex lock;
 	struct regulator *regulator;
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *hwen_high;
+	struct pinctrl_state *hwen_low;
 	struct i2c_client *client;
 	struct ocp81375_channel_ctx ch[OCP81375_CHANNEL_NUM];
 };
 
 struct ocp81375_dev ocp81375_device;
 
+static void ocp81375_pinctrl_set(int high)
+{
+	struct pinctrl_state *state = high ? ocp81375_device.hwen_high :
+					     ocp81375_device.hwen_low;
+
+	if (ocp81375_device.pinctrl && state)
+		pinctrl_select_state(ocp81375_device.pinctrl, state);
+}
+
+/*
+ * Stock X678B flashlights-ocp81375.ko + flashlight.ko channel mapping:
+ *   CH1 (0) = Front/Sub (type=1): LED1 regs 0x03/0x05, enable 0x0d/0x09, 2 duties
+ *   CH2 (1) = Rear/Main (type=0): LED2 regs 0x04/0x06, enable 0x0e/0x0a, 30 duties
+ */
 static const u32 back_channel_current[30] = {
 	  32,   97,  162,  227,  292,  357,  422,  487,  552,  617,
 	 682,  747,  812,  877,  942, 1007, 1072, 1137, 1202, 1267,
 	1332, 1397, 1462, 1527, 1592, 1657, 1722, 1787, 1852, 1917,
 };
 
+static const u8 back_torch_level[30] = {
+	7, 23, 40, 57, 73, 90, 107,
+};
+
+static const u8 back_flash_level[30] = {
+	  1,   5,   9,  13,  17,  21,  25,  30,  34,  38,
+	 42,  46,  50,  55,  59,  63,  67,  71,  75,  80,
+	 84,  88,  92,  96, 100, 105, 109, 113, 117, 121,
+};
+
 static const u32 front_channel_current[2] = {
-	200, 550,
+	200, 600,
+};
+
+static const u8 front_torch_level[2] = {
+	50, 63,
+};
+
+static const u8 front_flash_level[2] = {
+	12, 37,
 };
 
 static int ocp81375_write_reg(struct i2c_client *client, u8 reg, u8 val)
@@ -126,36 +169,76 @@ static void ocp81375_get_hw_fault(void)
 	ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_FLAGS2);
 }
 
+static void ocp81375_set_duty_level(int channel, int level)
+{
+	if (channel == OCP81375_CHANNEL_CH1) {
+		/* Front/Sub -> LED1 (0x03 flash, 0x05 torch) */
+		if (level < 0)
+			level = 0;
+		if (level >= ARRAY_SIZE(front_channel_current))
+			level = ARRAY_SIZE(front_channel_current) - 1;
+		ocp81375_device.ch[0].mode = (level > 0) ? OCP81375_MODE_FLASH : OCP81375_MODE_TORCH;
+		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED1,
+				   front_torch_level[level]);
+		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED1,
+				   front_flash_level[level]);
+	} else if (channel == OCP81375_CHANNEL_CH2) {
+		/* Rear/Main -> LED2 (0x04 flash, 0x06 torch) */
+		int v;
+
+		if (level < 0)
+			level = 0;
+		if (level >= ARRAY_SIZE(back_channel_current))
+			level = ARRAY_SIZE(back_channel_current) - 1;
+		ocp81375_device.ch[1].mode = (level > 6) ? OCP81375_MODE_FLASH : OCP81375_MODE_TORCH;
+		/* Clear bit 7 override on LED1 regs like stock ocp81375_set_level */
+		v = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED1);
+		if (v >= 0)
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED1, v & 0x7f);
+		v = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED1);
+		if (v >= 0)
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED1, v & 0x7f);
+		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED2,
+				   back_torch_level[level]);
+		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED2,
+				   back_flash_level[level]);
+	} else {
+		pr_info("Error channel\n");
+	}
+}
+
 static void ocp81375_set_current(int channel, int current_ma)
 {
 	u8 code;
 
 	if (channel == OCP81375_CHANNEL_CH1) {
+		/* Front/Sub -> LED1 */
 		if (current_ma >= 501) {
 			ocp81375_device.ch[0].mode = OCP81375_MODE_FLASH;
-			code = ((current_ma * 100 - 1563) / 1563) & 0x7f;
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED2, code);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED2, 0);
-		} else {
-			ocp81375_device.ch[0].mode = OCP81375_MODE_TORCH;
-			code = (current_ma < 10) ? 0 : ((current_ma * 100 - 390) / 390);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED2, code);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED2, 0);
-		}
-	} else if (channel == OCP81375_CHANNEL_CH2) {
-		if (current_ma >= 501) {
-			ocp81375_device.ch[1].mode = OCP81375_MODE_FLASH;
 			code = ((current_ma * 100 - 1563) / 1563) & 0x7f;
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED1, code);
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED1, 0);
 		} else {
-			ocp81375_device.ch[1].mode = OCP81375_MODE_TORCH;
+			ocp81375_device.ch[0].mode = OCP81375_MODE_TORCH;
 			code = (current_ma < 10) ? 0 : ((current_ma * 100 - 390) / 390);
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED1, code);
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED1, 0);
 		}
+	} else if (channel == OCP81375_CHANNEL_CH2) {
+		/* Rear/Main -> LED2 */
+		if (current_ma >= 501) {
+			ocp81375_device.ch[1].mode = OCP81375_MODE_FLASH;
+			code = ((current_ma * 100 - 1563) / 1563) & 0x7f;
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED2, code);
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED2, 0);
+		} else {
+			ocp81375_device.ch[1].mode = OCP81375_MODE_TORCH;
+			code = (current_ma < 10) ? 0 : ((current_ma * 100 - 390) / 390);
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED2, code);
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED2, 0);
+		}
 	} else {
-		pr_info("Error channel");
+		pr_info("Error channel\n");
 	}
 
 	mdelay(3);
@@ -167,7 +250,7 @@ static void ocp81375_enable(int channel)
 	ktime_t ktime;
 
 	if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
-		return;
+		BUG();
 
 	if (ocp81375_device.ch[channel].timeout_ms &&
 	    ocp81375_device.ch[channel].mode == OCP81375_MODE_FLASH) {
@@ -178,24 +261,28 @@ static void ocp81375_enable(int channel)
 		hrtimer_start(&ocp81375_device.ch[channel].timer, ktime, HRTIMER_MODE_REL);
 	}
 
+	val = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_ENABLE);
+	if (val < 0)
+		val = 0;
+
 	if (channel == OCP81375_CHANNEL_CH1) {
-		if (ocp81375_device.ch[0].current_ma >= 501) {
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, 0x0e);
-		} else {
-			val = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_ENABLE);
+		/* Front/Sub -> LED1: flash=0x0d, torch=0x09 */
+		if (ocp81375_device.ch[0].current_ma >= 501)
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE,
-					   (val & 0x01) | 0x0a);
-		}
-	} else if (channel == OCP81375_CHANNEL_CH2) {
-		if (ocp81375_device.ch[1].current_ma >= 501) {
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, 0x0d);
-		} else {
-			val = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_ENABLE);
+					   (val & 0x02) | 0x0d);
+		else
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE,
 					   (val & 0x02) | 0x09);
-		}
+	} else if (channel == OCP81375_CHANNEL_CH2) {
+		/* Rear/Main -> LED2: flash=0x0e, torch=0x0a */
+		if (ocp81375_device.ch[1].current_ma >= 501)
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE,
+					   (val & 0x01) | 0x0e);
+		else
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE,
+					   (val & 0x01) | 0x0a);
 	} else {
-		pr_info("Error channel");
+		pr_info("Error channel\n");
 	}
 }
 
@@ -204,18 +291,28 @@ static void ocp81375_disable(int channel)
 	int val;
 
 	val = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_ENABLE);
+	if (val < 0)
+		val = 0;
 	if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
-		return;
+		BUG();
 
 	if (ocp81375_device.ch[channel].mode == OCP81375_MODE_FLASH)
 		hrtimer_cancel(&ocp81375_device.ch[channel].timer);
 
 	if (channel == OCP81375_CHANNEL_CH1) {
-		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, val & 0x0d);
+		/* Disable LED1 (bit 0) */
+		val &= ~0x01;
+		if (!(val & 0x03))
+			val = 0x00;
+		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, val);
 	} else if (channel == OCP81375_CHANNEL_CH2) {
-		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, val & 0x0e);
+		/* Disable LED2 (bit 1) */
+		val &= ~0x02;
+		if (!(val & 0x03))
+			val = 0x00;
+		ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, val);
 	} else {
-		pr_info("Error channel");
+		pr_info("Error channel\n");
 	}
 
 	ocp81375_device.ch[channel].mode = OCP81375_MODE_OFF;
@@ -262,6 +359,7 @@ static void ocp81375_uninit(void)
 	ocp81375_get_hw_fault();
 	if (ocp81375_device.regulator)
 		regulator_disable(ocp81375_device.regulator);
+	ocp81375_pinctrl_set(0);
 
 	if (debug_mask)
 		pr_info("%s:%d end", __func__, __LINE__);
@@ -279,15 +377,15 @@ static int ocp81375_set_driver(int set)
 			ocp81375_device.ch[0].current_ma = 0;
 			ocp81375_device.ch[1].current_ma = 0;
 
-			if (ocp81375_device.regulator)
-				regulator_enable(ocp81375_device.regulator);
-			mdelay(3);
+			ocp81375_pinctrl_set(1);
+			if (ocp81375_device.regulator &&
+			    regulator_enable(ocp81375_device.regulator))
+				pr_err("ocp81375 regulator_enable failed\n");
+			msleep(5);
 
+			/* Match stock ocp81375_init sequence */
 			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_ENABLE, 0x00);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_BOOST_CONF, 0x09);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TIMING, 0x1f);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_FLASH_LED1, 0x00);
-			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TORCH_LED1, 0x00);
+			ocp81375_write_reg(ocp81375_device.client, OCP81375_REG_TIMING, 0x0f);
 		}
 		ocp81375_device.use_count++;
 		if (debug_mask)
@@ -322,13 +420,12 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 	struct flashlight_dev_arg *fl_arg = (struct flashlight_dev_arg *)arg;
 	int channel = fl_arg->channel;
 
-	if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
-		return -EINVAL;
-
 	switch (cmd) {
 	case FLASH_IOC_SET_TIME_OUT_TIME_MS:
 		if (debug_mask)
 			pr_info("FLASH_IOC_SET_TIME_OUT_TIME_MS(%d): %d\n", channel, fl_arg->arg);
+		if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
+			BUG();
 		ocp81375_device.ch[channel].timeout_ms = fl_arg->arg;
 		break;
 
@@ -337,25 +434,27 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 			pr_info("FLASH_IOC_SET_DUTY(%d): %d\n", channel, fl_arg->arg);
 		if (fl_arg->arg < 0)
 			fl_arg->arg = 0;
+		if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
+			BUG();
 		if (fl_arg->arg >= ocp81375_device.ch[channel].duty_num)
 			fl_arg->arg = ocp81375_device.ch[channel].duty_num - 1;
 		ocp81375_device.ch[channel].current_ma =
 			ocp81375_device.ch[channel].current_table[fl_arg->arg];
 		ocp81375_device.ch[channel].duty = fl_arg->arg;
-		ocp81375_set_current(channel, ocp81375_device.ch[channel].current_ma);
+		ocp81375_set_duty_level(channel, fl_arg->arg);
 		break;
 
-#ifdef FLASH_IOC_SET_CURRENT
 	case FLASH_IOC_SET_CURRENT:
 		if (debug_mask)
 			pr_info("FLASH_IOC_SET_CURRENT(%d): %d\n", channel, fl_arg->arg);
 		if (fl_arg->arg >= 2000)
 			fl_arg->arg = 1999;
+		if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
+			BUG();
 		ocp81375_device.ch[channel].current_ma = fl_arg->arg;
 		ocp81375_device.ch[channel].duty = 0;
 		ocp81375_set_current(channel, fl_arg->arg);
 		break;
-#endif
 
 	case FLASH_IOC_SET_ONOFF:
 		if (debug_mask)
@@ -368,7 +467,24 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 
 	case FLASH_IOC_PRE_ON:
 		if (debug_mask)
-			pr_info("FLASH_IOC_SET_ONOFF(%d): %d\n", channel, fl_arg->arg);
+			pr_info("FLASH_IOC_PRE_ON(%d): %d\n", channel, fl_arg->arg);
+		break;
+
+	case FLASH_IOC_UNINIT:
+		if ((unsigned int)channel < OCP81375_CHANNEL_NUM)
+			ocp81375_disable(channel);
+		break;
+
+	case FLASH_IOC_SET_STEP:
+	case FLASH_IOC_SET_VOLTAGE:
+	case FLASH_IOC_SET_THERMAL_CUR_STATE:
+		break;
+
+	case FLASH_IOC_GET_PRE_ON_TIME_MS:
+	case FLASH_IOC_GET_PRE_ON_TIME_MS_DUTY:
+	case FLASH_IOC_GET_THERMAL_MAX_STATE:
+	case FLASH_IOC_GET_THERMAL_CUR_STATE:
+		fl_arg->arg = 0;
 		break;
 
 	case FLASH_IOC_SET_SCENARIO:
@@ -377,6 +493,8 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 		break;
 
 	case FLASH_IOC_GET_DUTY_NUMBER:
+		if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
+			BUG();
 		if (debug_mask)
 			pr_info("FLASH_IOC_GET_DUTY_NUMBER(%d)\n",
 				ocp81375_device.ch[channel].duty_num);
@@ -386,12 +504,18 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 	case FLASH_IOC_GET_MAX_TORCH_DUTY:
 		if (debug_mask)
 			pr_info("FLASH_IOC_GET_MAX_TORCH_DUTY\n");
-		fl_arg->arg = (channel == 0) ? 8 : 1;
+		fl_arg->arg = (channel == OCP81375_CHANNEL_CH2) ? 6 : 1;
+		break;
+
+	case FLASH_IOC_GET_HW_TIMEOUT:
+		fl_arg->arg = 400;
 		break;
 
 	case FLASH_IOC_GET_DUTY_CURRENT:
 		if (debug_mask)
 			pr_info("FLASH_IOC_GET_DUTY_CURRENT(%d): %d\n", channel, fl_arg->arg);
+		if ((unsigned int)channel >= OCP81375_CHANNEL_NUM)
+			BUG();
 		if (fl_arg->arg >= ocp81375_device.ch[channel].duty_num)
 			fl_arg->arg = ocp81375_device.ch[channel].duty_num - 1;
 		fl_arg->arg = ocp81375_device.ch[channel].current_table[fl_arg->arg];
@@ -404,12 +528,11 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 		fl_arg->arg = 0;
 		break;
 
-#ifdef FLASH_IOC_GENERATE_DEV_PARA
 	case FLASH_IOC_GENERATE_DEV_PARA:
 		if (debug_mask)
 			pr_info("FLASH_IOC_GENERATE_DEV_PARA(%d): %d\n", channel, fl_arg->arg);
+		fl_arg->arg = 0;
 		break;
-#endif
 
 	default:
 		if (_IOC_NR(cmd) == 254) {
@@ -427,7 +550,7 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 				val = 10;
 			if (val > 100)
 				val = 100;
-			if (channel == OCP81375_CHANNEL_CH1) {
+			if (channel == OCP81375_CHANNEL_CH2) {
 				min_ma = 10;
 				max_ma = 150;
 			} else {
@@ -459,7 +582,7 @@ static ssize_t ocp81375_strobe_store(struct flashlight_arg fl_arg)
 	int level = fl_arg.level;
 
 	if ((unsigned int)fl_arg.channel >= OCP81375_CHANNEL_NUM)
-		return -EINVAL;
+		BUG();
 	if (level < 0)
 		level = 0;
 	if (level >= ocp81375_device.ch[fl_arg.channel].duty_num)
@@ -530,8 +653,10 @@ static int ocp81375_i2c_probe(struct i2c_client *client)
 	ocp81375_device.ch[0].timeout_ms = 100;
 	ocp81375_device.ch[1].timeout_ms = 100;
 
-	if (ocp81375_device.regulator)
-		regulator_enable(ocp81375_device.regulator);
+	ocp81375_pinctrl_set(1);
+	if (ocp81375_device.regulator &&
+	    regulator_enable(ocp81375_device.regulator))
+		pr_err("ocp81375 regulator_enable failed\n");
 	mdelay(3);
 
 	dev_id = ocp81375_read_reg(ocp81375_device.client, OCP81375_REG_DEVICE_ID);
@@ -539,6 +664,7 @@ static int ocp81375_i2c_probe(struct i2c_client *client)
 
 	if (ocp81375_device.regulator)
 		regulator_disable(ocp81375_device.regulator);
+	ocp81375_pinctrl_set(0);
 
 	dev_id &= 0xffff;
 	pr_info("ocp81375 read DEVICE_ID = 0x%x", dev_id);
@@ -552,10 +678,10 @@ static int ocp81375_i2c_probe(struct i2c_client *client)
 		goto err_free;
 	}
 
-	ocp81375_device.ch[0].current_table = back_channel_current;
-	ocp81375_device.ch[0].duty_num = ARRAY_SIZE(back_channel_current);
-	ocp81375_device.ch[1].current_table = front_channel_current;
-	ocp81375_device.ch[1].duty_num = ARRAY_SIZE(front_channel_current);
+	ocp81375_device.ch[0].current_table = front_channel_current;
+	ocp81375_device.ch[0].duty_num = ARRAY_SIZE(front_channel_current);
+	ocp81375_device.ch[1].current_table = back_channel_current;
+	ocp81375_device.ch[1].duty_num = ARRAY_SIZE(back_channel_current);
 	ocp81375_device.use_count = 0;
 
 	return 0;
@@ -598,6 +724,21 @@ static struct i2c_driver ocp81375_i2c_driver = {
 
 static int ocp81375_probe(struct platform_device *pdev)
 {
+	struct pinctrl *pinctrl;
+
+	pinctrl = devm_pinctrl_get(&pdev->dev);
+	if (IS_ERR(pinctrl)) {
+		pr_err("ocp81375 pinctrl get fail: %ld\n", PTR_ERR(pinctrl));
+	} else {
+		ocp81375_device.pinctrl = pinctrl;
+		ocp81375_device.hwen_high = pinctrl_lookup_state(pinctrl, "ocp81375hwen_high");
+		if (IS_ERR(ocp81375_device.hwen_high))
+			ocp81375_device.hwen_high = NULL;
+		ocp81375_device.hwen_low = pinctrl_lookup_state(pinctrl, "ocp81375hwen_low");
+		if (IS_ERR(ocp81375_device.hwen_low))
+			ocp81375_device.hwen_low = NULL;
+	}
+
 	ocp81375_device.regulator = regulator_get(&pdev->dev, "ocp81375_regulator");
 	if (IS_ERR(ocp81375_device.regulator)) {
 		ocp81375_device.regulator = NULL;
@@ -656,8 +797,8 @@ static void ocp81375_apply_sysfs_torch(int ch, int *cur_level, int val)
 
 		if (!was_on)
 			ocp81375_set_driver(1);
-		if (ch == OCP81375_CHANNEL_CH1) {
-			int idx = val > 8 ? 8 : val;
+		if (ch == OCP81375_CHANNEL_CH2) {
+			int idx = val > 6 ? 6 : val;
 
 			ma = back_channel_current[idx];
 		} else {
@@ -686,7 +827,7 @@ static ssize_t torch_level_store(struct device *dev,
 	int val;
 
 	if (kstrtoint(buf, 10, &val) == 0)
-		ocp81375_apply_sysfs_torch(OCP81375_CHANNEL_CH1,
+		ocp81375_apply_sysfs_torch(OCP81375_CHANNEL_CH2,
 					   &ocp81375_torch_level, val);
 	return count;
 }
@@ -705,7 +846,7 @@ static ssize_t sub_torch_level_store(struct device *dev,
 	int val;
 
 	if (kstrtoint(buf, 10, &val) == 0)
-		ocp81375_apply_sysfs_torch(OCP81375_CHANNEL_CH2,
+		ocp81375_apply_sysfs_torch(OCP81375_CHANNEL_CH1,
 					   &ocp81375_sub_torch_level, val);
 	return count;
 }

@@ -13,7 +13,8 @@ ccflags-y += -iquote $(X)/include -iquote $(X)/../mtk-vcu -iquote $(X)/mtk-vcode
              -include $(X)/../../../../include/dt-bindings/memory/mtk-memory-port.h \
              -DCONFIG_VIDEO_MEDIATEK_VCU=1 -DCONFIG_MTK_IOMMU=1 \
              -Werror=incompatible-pointer-types -Werror=int-conversion \
-             -Werror=incompatible-function-pointer-types-strict -Werror=cast-function-type-strict
+             -Werror=incompatible-function-pointer-types-strict -Werror=cast-function-type-strict \
+             -Wno-format
 
 obj-m += mtk-vcodec-common.o
 mtk-vcodec-common-y := mtk-vcodec/mtk_vcodec_util.o \

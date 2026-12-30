@@ -708,7 +708,7 @@ static inline ssize_t suppress_ee_store(struct device *dev,
 DEVICE_ATTR_WO(suppress_ee);
 #endif
 
-static struct bin_attribute *adsp_excep_bin_attrs[] = {
+static const struct bin_attribute *const adsp_excep_bin_attrs[] = {
 #if IS_ENABLED(CONFIG_MTK_AUDIODSP_DEBUG_SUPPORT)
 	&bin_attr_adsp_dump,
 	&bin_attr_adsp_dump_ke,

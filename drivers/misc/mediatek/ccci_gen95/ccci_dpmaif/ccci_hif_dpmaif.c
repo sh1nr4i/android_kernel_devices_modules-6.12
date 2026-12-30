@@ -3347,6 +3347,8 @@ static void dpmaif_init_cap(struct device *dev)
 	unsigned int dpmaif_cap = 0;
 
 	if (of_property_read_u32(dev->of_node,
+			"mediatek,dpmaif-cap", &dpmaif_cap) &&
+	    of_property_read_u32(dev->of_node,
 			"mediatek,dpmaif_cap", &dpmaif_cap)) {
 		dpmaif_cap = 0;
 		CCCI_ERROR_LOG(-1, TAG,
@@ -3408,7 +3410,10 @@ int ccci_dpmaif_hif_init(struct device *dev)
 
 	node_md = of_find_compatible_node(NULL, NULL,
 		"mediatek,mddriver");
-	of_property_read_u32(node_md,
+	if (of_property_read_u32(node_md,
+			"mediatek,md-generation",
+			&dpmaif_ctrl->plat_val.md_gen))
+		of_property_read_u32(node_md,
 			"mediatek,md_generation",
 			&dpmaif_ctrl->plat_val.md_gen);
 	dpmaif_ctrl->plat_val.infra_ao_base =

@@ -5218,14 +5218,40 @@ static int dpmaif_hif_init(struct device *dev)
 		goto DPMAIF_INIT_FAIL;
 
 #ifndef MT6297
-	/* HW: register, interrupt id,  */
+	/* HW: register, interrupt id. Support both 7-reg (legacy) and
+	 * 4-reg (MT6789/X678B: ao_ul, pd_ul, pd_md_misc, pd_sram) DT layouts.
+	 */
 	hif_ctrl->dpmaif_ao_ul_base = of_iomap(dev->of_node, 0);
-	hif_ctrl->dpmaif_ao_dl_base = of_iomap(dev->of_node, 1);
-	hif_ctrl->dpmaif_pd_ul_base = of_iomap(dev->of_node, 2);
-	hif_ctrl->dpmaif_pd_dl_base = of_iomap(dev->of_node, 3);
 	hif_ctrl->dpmaif_pd_misc_base = of_iomap(dev->of_node, 4);
-	hif_ctrl->dpmaif_pd_md_misc_base = of_iomap(dev->of_node, 5);
-	hif_ctrl->dpmaif_pd_sram_base = of_iomap(dev->of_node, 6);
+	if (hif_ctrl->dpmaif_pd_misc_base) {
+		hif_ctrl->dpmaif_ao_dl_base = of_iomap(dev->of_node, 1);
+		hif_ctrl->dpmaif_pd_ul_base = of_iomap(dev->of_node, 2);
+		hif_ctrl->dpmaif_pd_dl_base = of_iomap(dev->of_node, 3);
+		hif_ctrl->dpmaif_pd_md_misc_base = of_iomap(dev->of_node, 5);
+		hif_ctrl->dpmaif_pd_sram_base = of_iomap(dev->of_node, 6);
+	} else {
+		if (!hif_ctrl->dpmaif_ao_ul_base) {
+			CCCI_ERROR_LOG(0, TAG, "ap_dpmaif error: ao_base iomap fail\n");
+			ret = -1;
+			goto DPMAIF_INIT_FAIL;
+		}
+		hif_ctrl->dpmaif_ao_dl_base = hif_ctrl->dpmaif_ao_ul_base + 0x400;
+		hif_ctrl->dpmaif_ao_md_dl_base = hif_ctrl->dpmaif_ao_ul_base + 0x800;
+
+		hif_ctrl->dpmaif_pd_ul_base = of_iomap(dev->of_node, 1);
+		if (!hif_ctrl->dpmaif_pd_ul_base) {
+			CCCI_ERROR_LOG(0, TAG, "ap_dpmaif error: pd_base iomap fail\n");
+			ret = -1;
+			goto DPMAIF_INIT_FAIL;
+		}
+		hif_ctrl->dpmaif_pd_dl_base = hif_ctrl->dpmaif_pd_ul_base + 0x100;
+		hif_ctrl->dpmaif_pd_rdma_base = hif_ctrl->dpmaif_pd_ul_base + 0x200;
+		hif_ctrl->dpmaif_pd_wdma_base = hif_ctrl->dpmaif_pd_ul_base + 0x300;
+		hif_ctrl->dpmaif_pd_misc_base = hif_ctrl->dpmaif_pd_ul_base + 0x400;
+
+		hif_ctrl->dpmaif_pd_md_misc_base = of_iomap(dev->of_node, 2);
+		hif_ctrl->dpmaif_pd_sram_base = of_iomap(dev->of_node, 3);
+	}
 
 	if (hif_ctrl->dpmaif_ao_ul_base == 0 ||
 		hif_ctrl->dpmaif_pd_ul_base == 0) {

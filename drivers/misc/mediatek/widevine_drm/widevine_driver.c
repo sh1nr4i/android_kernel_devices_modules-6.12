@@ -47,10 +47,12 @@ int wv_release(struct inode *inode, struct file *filep)
 static long wv_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
 {
 	int ret = 0;
-	uint64_t sec_handle = 0;
+	u64 sec_handle = 0;
 	struct WV_FD_TO_SEC_HANDLE in_out_param;
 	struct dma_buf *dmabuf = NULL;
 
+	_Static_assert(sizeof(struct WV_FD_TO_SEC_HANDLE) == 8,
+		       "WV_FD_TO_SEC_HANDLE must match stock 5.10 8-byte ABI");
 	WV_LOG(1, "enter ioctl\n");
 	switch (cmd) {
 	case WV_IOC_GET_SEC_HANDLE:
@@ -71,12 +73,12 @@ static long wv_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
 		}
 		// get secure handle
 		sec_handle = dmabuf_to_secure_handle(dmabuf);
-		if (!sec_handle) {
+		if (!sec_handle || sec_handle > U32_MAX) {
 			WV_LOG(0, "get secure handle failed\n");
 			ret = -EFAULT;
 			goto err_quit;
 		}
-		in_out_param.sec_handle = sec_handle;
+		in_out_param.sec_handle = (uint32_t)sec_handle;
 		if (copy_to_user((void *)arg, &in_out_param, sizeof(struct WV_FD_TO_SEC_HANDLE))) {
 			WV_LOG(0, "Copy to user error\n");
 			ret = -EFAULT;
@@ -231,5 +233,5 @@ module_init(mtk_wv_init);
 module_exit(mtk_wv_exit);
 MODULE_AUTHOR("Shan Zhang <shan.zhang@mediatek.com>");
 MODULE_DESCRIPTION("Widevine Drm Driver");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL");

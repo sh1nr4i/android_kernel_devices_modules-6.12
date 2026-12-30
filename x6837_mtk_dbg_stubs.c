@@ -64,8 +64,7 @@ int drm_dp_aux_register(void *aux) { return -ENODEV; }
 EXPORT_SYMBOL_GPL(drm_dp_aux_register);
 
 /* MT6789 has gpueb_mode=off; stub optional GED/GPUEB/QoS hooks */
-void MTKGPUQoS_mode_ratio(int mode) {}
-EXPORT_SYMBOL_GPL(MTKGPUQoS_mode_ratio);
+/* MTKGPUQoS_mode_ratio is provided by mtk_gpu_qos.ko */
 /* set_gpu_pre_throttle / set_gpu_pre_throttle_opp are provided by thermal_interface.ko */
 void (*ged_notify_gpu_fix_opp_fp)(int opp);
 EXPORT_SYMBOL_GPL(ged_notify_gpu_fix_opp_fp);

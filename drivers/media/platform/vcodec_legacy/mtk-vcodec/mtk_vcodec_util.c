@@ -472,7 +472,7 @@ int mtk_dma_sync_sg_range(const struct sg_table *sgt,
 	int ret, i;
 
 	if (sgt == NULL || dev == NULL || size == 0) {
-		mtk_v4l2_err("sgt 0x%x dev 0x%x size %d invalid", sgt, dev, size);
+		mtk_v4l2_err("sgt %p dev %p size %d invalid", sgt, dev, size);
 		return -1;
 	}
 
@@ -921,7 +921,7 @@ void mtk_vcodec_set_log(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_dev *dev,
 				memset(vcu_log, 0x00, sizeof(vcu_log));
 				if (snprintf(vcu_log, sizeof(vcu_log) - 1, "%s %s", argv[i],
 					argv[i+1]) < 0)
-					mtk_v4l2_err("%s cannot append vcu_log: vcu_log = %d",
+					mtk_v4l2_err("%s cannot append vcu_log: vcu_log = %s",
 						__func__, vcu_log);
 				if (set_vcu_vpud_log != NULL)
 					set_vcu_vpud_log(ctx, vcu_log);
@@ -945,7 +945,7 @@ void mtk_vcodec_get_log(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_dev *dev,
 	int len = 0;
 
 	if (!dev || !val) {
-		mtk_v4l2_err("Invalid arguments, dev=0x%x, val=0x%x", dev, val);
+		mtk_v4l2_err("Invalid arguments, dev=%p, val=%p", dev, val);
 		return;
 	}
 

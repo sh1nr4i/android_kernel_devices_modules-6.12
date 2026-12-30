@@ -114,6 +114,8 @@ static int ccci_hif_dpmaif_probe(struct platform_device *pdev)
 	CCCI_NORMAL_LOG(-1, TAG, "g_chip_info: %u\n", g_chip_info);
 
 	if (of_property_read_u32(pdev->dev.of_node,
+			"mediatek,dpmaif-ver", &g_dpmaif_ver) &&
+	    of_property_read_u32(pdev->dev.of_node,
 			"mediatek,dpmaif_ver", &g_dpmaif_ver))
 		g_dpmaif_ver = 2;
 

@@ -3119,7 +3119,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(dev->of_node, "mediatek,vcuid", &vcuid);
 	if (ret != 0) {
-		dev_info(dev, "[VCU] failed to find mediatek,vcuid\n");
+		dev_err(dev, "[VCU] failed to find mediatek,vcuid\n");
 		return ret;
 	}
 	vcu_mtkdev[vcuid] = vcu;
@@ -3127,7 +3127,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MTK_IOMMU)
 	vcu_mtkdev[vcuid]->io_domain = iommu_get_domain_for_dev(dev);
 	if (vcu_mtkdev[vcuid]->io_domain == NULL) {
-		dev_info(dev,
+		dev_err(dev,
 			"[VCU] vcuid: %d get io_domain fail !!\n", vcuid);
 		return -EPROBE_DEFER;
 	}
@@ -3367,7 +3367,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 
 	ret = vcu_alloc_d_ext_mem(vcu, VCU_SHMEM_SIZE);
 	if (ret != 0) {
-		dev_dbg(dev, "[VCU] allocate SHMEM failed\n");
+		dev_err(dev, "[VCU] allocate SHMEM failed\n");
 		goto err_after_gce;
 	}
 
@@ -3393,7 +3393,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	vcu_func.vcu_get_gce_lock = vcu_get_gce_lock;
 	vcu_func.vcu_put_gce_lock = vcu_put_gce_lock;
 
-	dev_dbg(dev, "[VCU] initialization completed\n");
+	dev_info(dev, "[VCU] initialization completed\n");
 	return 0;
 
 err_after_gce:

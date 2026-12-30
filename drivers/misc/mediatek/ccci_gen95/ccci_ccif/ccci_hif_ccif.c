@@ -2230,7 +2230,10 @@ static int ccif_hif_hw_init(struct device *dev, struct md_ccif_ctrl *md_ctrl)
 	md_ctrl->ap_ccif_irq0_flags = IRQF_TRIGGER_NONE;
 	md_ctrl->ap_ccif_irq1_flags = IRQF_TRIGGER_NONE;
 	ret = of_property_read_u32(dev->of_node,
-		"mediatek,sram_size", &md_ctrl->sram_size);
+		"mediatek,sram-size", &md_ctrl->sram_size);
+	if (ret < 0)
+		ret = of_property_read_u32(dev->of_node,
+			"mediatek,sram_size", &md_ctrl->sram_size);
 	if (ret < 0)
 		md_ctrl->sram_size = CCIF_SRAM_SIZE;
 	md_ctrl->ccif_sram_layout =
@@ -2369,8 +2372,10 @@ int ccci_ccif_hif_init(struct platform_device *pdev,
 	md_ctrl->hif_id = hif_id;
 	node_md = of_find_compatible_node(NULL, NULL,
 		"mediatek,mddriver");
-	of_property_read_u32(node_md,
-		"mediatek,md_generation", &md_ctrl->plat_val.md_gen);
+	if (of_property_read_u32(node_md,
+		"mediatek,md-generation", &md_ctrl->plat_val.md_gen))
+		of_property_read_u32(node_md,
+			"mediatek,md_generation", &md_ctrl->plat_val.md_gen);
 	md_ctrl->plat_val.infra_ao_base =
 		syscon_regmap_lookup_by_phandle(node_md,
 		"ccci-infracfg");

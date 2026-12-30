@@ -561,12 +561,17 @@ static int battery_oc_parse_dt(struct platform_device *pdev, unsigned int num)
 	/* Get r-fg-value/car-tune-value from gauge dts node */
 	np = of_find_node_by_name(pdev->dev.parent->of_node,
 				  priv->ocdata->gauge_node_name);
+	if (!np)
+		np = of_find_node_by_name(pdev->dev.parent->of_node,
+					   "mtk_gauge");
 	if (!np) {
 		dev_notice(&pdev->dev, "get mtk-gauge node fail\n");
 		return -EINVAL;
 	}
 
 	ret = of_property_read_u32(np, "r-fg-value", &priv->r_fg_value);
+	if (ret)
+		ret = of_property_read_u32(np, "R_FG_VALUE", &priv->r_fg_value);
 	if (ret) {
 		dev_notice(&pdev->dev, "get r-fg-value fail\n");
 		return -EINVAL;
@@ -580,6 +585,8 @@ static int battery_oc_parse_dt(struct platform_device *pdev, unsigned int num)
 	}
 
 	ret = of_property_read_u32(np, "car-tune-value", &priv->car_tune_value);
+	if (ret)
+		ret = of_property_read_u32(np, "CAR_TUNE_VALUE", &priv->car_tune_value);
 	if (ret) {
 		dev_notice(&pdev->dev, "get car-tune-value fail\n");
 		return -EINVAL;

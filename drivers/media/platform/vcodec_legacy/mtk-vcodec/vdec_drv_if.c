@@ -134,8 +134,14 @@ int vdec_if_get_param(struct mtk_vcodec_ctx *ctx, enum vdec_get_param_type type,
 		drv_handle_exist = 0;
 	}
 
+	if (!ctx->dec_if || !ctx->dec_if->get_param) {
+		ret = -ENODEV;
+		goto out;
+	}
+
 	ret = ctx->dec_if->get_param(ctx->drv_handle, type, out);
 
+out:
 	if (!drv_handle_exist) {
 		inst->vcu.abort = 1;
 		mtk_vcodec_del_ctx_list(ctx);
@@ -166,8 +172,14 @@ int vdec_if_set_param(struct mtk_vcodec_ctx *ctx, enum vdec_set_param_type type,
 		drv_handle_exist = 0;
 	}
 
+	if (!ctx->dec_if || !ctx->dec_if->set_param) {
+		ret = -ENODEV;
+		goto out_set;
+	}
+
 	ret = ctx->dec_if->set_param(ctx->drv_handle, type, in);
 
+out_set:
 	if (!drv_handle_exist) {
 		mtk_vcodec_del_ctx_list(ctx);
 		kfree(inst);
@@ -183,7 +195,8 @@ void vdec_if_deinit(struct mtk_vcodec_ctx *ctx)
 	if (ctx->drv_handle == 0)
 		return;
 
-	ctx->dec_if->deinit(ctx->drv_handle);
+	if (ctx->dec_if && ctx->dec_if->deinit)
+		ctx->dec_if->deinit(ctx->drv_handle);
 
 	if (!ctx->user_lock_hw)
 		vdec_decode_unprepare(ctx, MTK_VDEC_CORE);

@@ -308,9 +308,14 @@ static int mcupm_init_v1(struct pll_dts *array, struct match *match)
 			array->pll_name);
 
 	if (!ipi_inited) {
+		struct mtk_ipi_device *ipidev = get_mcupm_ipidev();
 		int ret;
 
-		ret = mtk_ipi_register(get_mcupm_ipidev(), CH_S_FHCTL, NULL,
+		if (!ipidev || !ipidev->ipi_inited) {
+			FHDBG("[MCUPM] ipidev not ready, defer\n");
+			return -EPROBE_DEFER;
+		}
+		ret = mtk_ipi_register(ipidev, CH_S_FHCTL, NULL,
 				NULL, (void *)&ack_data);
 		if (ret) {
 			FHDBG("[MCUPM] ipi_register fail, ret %d\n", ret);
@@ -571,7 +576,10 @@ int fhctl_mcupm_init(struct pll_dts *array)
 
 		if (strcmp(method,
 					FHCTL_TARGET) == 0) {
-			(*match)->init(array, *match);
+			int ret = (*match)->init(array, *match);
+
+			if (ret)
+				return ret;
 		}
 	}
 

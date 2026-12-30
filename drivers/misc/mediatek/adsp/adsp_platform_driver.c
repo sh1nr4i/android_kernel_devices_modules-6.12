@@ -28,9 +28,7 @@ const struct attribute_group *adsp_core_attr_groups[] = {
 
 static int slb_memory_control(bool en);
 static void adsp_slb_init_handler(int id, void *data, unsigned int len);
-#if IS_ENABLED(CONFIG_MTK_SLBC)
 static void adsp_slc_memory_control(bool en);
-#endif
 static u32 adsp_pending_cnt;
 static bool resume_first_time = true;
 static s64 core1_start_us = 0;
@@ -510,10 +508,12 @@ int adsp_mbrain_unregister_callback(void)
 }
 EXPORT_SYMBOL(adsp_mbrain_unregister_callback);
 
+#if !defined(CFG_FPGA) && IS_ENABLED(CONFIG_MTK_SLBC)
 static struct slbc_data slb_data = {
 	.uid = UID_HIFI3,
 	.type = TP_BUFFER
 };
+#endif
 
 static int slb_memory_control(bool en)
 {
@@ -560,10 +560,12 @@ static void adsp_slb_init_handler(int id, void *data, unsigned int len)
 
 	ret = slb_memory_control(request);
 
+#if !defined(CFG_FPGA) && IS_ENABLED(CONFIG_MTK_SLBC)
 	if (ret >= 0) {
 		info[0] = (unsigned long)slb_data.paddr;
 		info[1] = (unsigned long)slb_data.size;
 	}
+#endif
 	pr_info("%s(), addr:0x%lx, size:0x%lx, cid %d, request %d, ret %d",
 		__func__, info[0], info[1], cid, request, ret);
 
@@ -622,5 +624,9 @@ static void adsp_slc_memory_control(bool en)
 	}
 exit:
 	mutex_unlock(&slc_lock);
+}
+#else
+static void adsp_slc_memory_control(bool en)
+{
 }
 #endif

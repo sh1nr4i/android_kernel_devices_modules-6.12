@@ -292,6 +292,7 @@ struct ufs_mtk_host {
 	struct ufs_mtk_crypt_cfg *crypt;
 	struct ufs_mtk_hw_ver hw_ver;
 	enum ufs_mtk_host_caps caps;
+	atomic_t scsi_block_reqs_cnt;
 	bool mphy_powered_on;
 	bool unipro_lpm;
 	bool ref_clk_enabled;

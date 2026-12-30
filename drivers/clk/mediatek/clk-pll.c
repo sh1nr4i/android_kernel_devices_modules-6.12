@@ -40,6 +40,12 @@ int register_fh_set_rate(bool (*fh_set_rate)(const char *name, unsigned long dds
 }
 EXPORT_SYMBOL_GPL(register_fh_set_rate);
 
+void unregister_fh_set_rate(void)
+{
+	mtk_fh_set_rate = NULL;
+}
+EXPORT_SYMBOL_GPL(unregister_fh_set_rate);
+
 static inline struct mtk_clk_pll *to_mtk_clk_pll(struct clk_hw *hw)
 {
 	return container_of(hw, struct mtk_clk_pll, hw);

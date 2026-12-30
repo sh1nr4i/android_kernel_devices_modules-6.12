@@ -40,21 +40,6 @@ struct eyemon_cmd {
 	u32 value;
 };
 
-enum eyemon_attr {
-	RX_EYEMON_CAPABILITY			= 0xF1,
-	RX_EYEMON_TIMING_MAX_STEPS_CAPABILITY	= 0xF2,
-	RX_EYEMON_TIMING_MAX_OFFSET_CAPABILITY	= 0xF3,
-	RX_EYEMON_VOLTAGE_MAX_STEPS_CAPABILITY	= 0xF4,
-	RX_EYEMON_VOLTAGE_MAX_OFFSET_CAPABILITY	= 0xF5,
-	RX_EYEMON_ENABLE			= 0xF6,
-	RX_EYEMON_TIMING_STEPS			= 0xF7,
-	RX_EYEMON_VOLTAGE_STEPS			= 0xF8,
-	RX_EYEMON_TARGET_TEST_COUNT		= 0xF9,
-	RX_EYEMON_TESTED_COUNT			= 0xFA,
-	RX_EYEMON_ERROR_COUNT			= 0xFB,
-	RX_EYEMON_START				= 0xFC,
-};
-
 enum eyemon_cmd_type {
 	EYEMON_ENABLE,
 	TIMING_SET,
@@ -81,11 +66,11 @@ struct eyemon_cmd eyemon_cmd_para[]= {
 	{EYEMON_SET, RX_EYEMON_ENABLE, 0},
 	{EYEMON_SET, RX_EYEMON_TARGET_TEST_COUNT, 0},
 	{EYEMON_GET, RX_EYEMON_TESTED_COUNT, 0},
-	{EYEMON_GET, RX_EYEMON_CAPABILITY, 0},
-	{EYEMON_GET, RX_EYEMON_TIMING_MAX_STEPS_CAPABILITY, 0},
-	{EYEMON_GET, RX_EYEMON_TIMING_MAX_OFFSET_CAPABILITY, 0},
-	{EYEMON_GET, RX_EYEMON_VOLTAGE_MAX_STEPS_CAPABILITY, 0},
-	{EYEMON_GET, RX_EYEMON_VOLTAGE_MAX_OFFSET_CAPABILITY, 0},
+	{EYEMON_GET, RX_EYEMON_CAP, 0},
+	{EYEMON_GET, RX_EYEMON_TIMING_MAX_STEPS_CAP, 0},
+	{EYEMON_GET, RX_EYEMON_TIMING_MAX_OFFSET_CAP, 0},
+	{EYEMON_GET, RX_EYEMON_VOLTAGE_MAX_STEPS_CAP, 0},
+	{EYEMON_GET, RX_EYEMON_VOLTAGE_MAX_OFFSET_CAP, 0},
 	{EYEMON_GET, RX_EYEMON_ENABLE, 0},
 };
 
@@ -533,28 +518,28 @@ void eyemon_scan_show(struct ufs_hba *hba, char *out, ssize_t *size,
 
 	if (host_device == DEVICE_EYE) {
 		ret = ufshcd_dme_peer_get(hba,
-			UIC_ARG_MIB_SEL(RX_EYEMON_TIMING_MAX_STEPS_CAPABILITY,
+			UIC_ARG_MIB_SEL(RX_EYEMON_TIMING_MAX_STEPS_CAP,
 			MPHY_RX_LANE0_INDEX), &max_t_step);
 		if (ret)
 			EYEMON_PRINTF(out, *size, "Failed get max_t_step! ret=%d!\n",
 				ret);
 
 		ret = ufshcd_dme_peer_get(hba,
-			UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_MAX_STEPS_CAPABILITY,
+			UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_MAX_STEPS_CAP,
 			MPHY_RX_LANE0_INDEX), &max_v_step);
 		if (ret)
 			EYEMON_PRINTF(out, *size, "Failed get max_v_step! ret=%d!\n",
 				ret);
 	} else {
 		ret = ufshcd_dme_get(hba,
-			UIC_ARG_MIB_SEL(RX_EYEMON_TIMING_MAX_STEPS_CAPABILITY,
+			UIC_ARG_MIB_SEL(RX_EYEMON_TIMING_MAX_STEPS_CAP,
 			MPHY_RX_LANE0_INDEX), &max_t_step);
 		if (ret)
 			EYEMON_PRINTF(out, *size, "Failed get max_t_step! ret=%d!\n",
 				ret);
 
 		ret = ufshcd_dme_get(hba,
-			UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_MAX_STEPS_CAPABILITY,
+			UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_MAX_STEPS_CAP,
 			MPHY_RX_LANE0_INDEX), &max_v_step);
 		if (ret)
 			EYEMON_PRINTF(out, *size, "Failed get max_v_step! ret=%d!\n",

@@ -1572,7 +1572,10 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 
 	memset(dev_cfg, 0, sizeof(struct ccci_dev_cfg));
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,md_id", &dev_cfg->index);
+		"mediatek,md-id", &dev_cfg->index);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,md_id", &dev_cfg->index);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:md_id fail\n",
 			__func__);
@@ -1580,7 +1583,10 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	}
 
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,ap_plat_info", &ap_plat_info);
+		"mediatek,ap-plat-info", &ap_plat_info);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,ap_plat_info", &ap_plat_info);
 	if (ret < 0)
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:ap_plat_info fail\n",
 			__func__);
@@ -1600,21 +1606,30 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	dev_cfg->major = 0;
 	dev_cfg->minor_base = 0;
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,cldma_capability", &dev_cfg->capability);
+		"mediatek,cldma-capability", &dev_cfg->capability);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,cldma_capability", &dev_cfg->capability);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:cldma_capability fail\n",
 			__func__);
 		return -1;
 	}
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,offset_epon_md1", &hw_info->md_epon_offset);
+		"mediatek,offset-epon-md1", &hw_info->md_epon_offset);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,offset_epon_md1", &hw_info->md_epon_offset);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:mediatek,offset_epon_md1 fail\n",
 			__func__);
 		hw_info->md_epon_offset = 0;
 	}
 	ret = of_property_read_u32_index(dev_ptr->dev.of_node,
-			"mediatek,offset_epon_md1", 1, &retval);
+			"mediatek,offset-epon-md1", 1, &retval);
+	if (ret < 0)
+		ret = of_property_read_u32_index(dev_ptr->dev.of_node,
+				"mediatek,offset_epon_md1", 1, &retval);
 	if (ret < 0)
 		hw_info->md_l2sram_base = NULL;
 	else
@@ -1636,7 +1651,10 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	hw_info->sram_size = CCIF_SRAM_SIZE;
 
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,md_generation", &md_cd_plat_val_ptr.md_gen);
+		"mediatek,md-generation", &md_cd_plat_val_ptr.md_gen);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,md_generation", &md_cd_plat_val_ptr.md_gen);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:md_gen fail\n",
 			__func__);
@@ -1696,8 +1714,12 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
  * bit2: means to config md1_revert_sequencer_setting
  */
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,power_flow_config",
+		"mediatek,power-flow-config",
 		&md_cd_plat_val_ptr.power_flow_config);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,power_flow_config",
+			&md_cd_plat_val_ptr.power_flow_config);
 	if (ret < 0) {
 		md_cd_plat_val_ptr.power_flow_config = 0;
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:power_flow_config fail\n",
@@ -1708,7 +1730,10 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 			__func__, md_cd_plat_val_ptr.power_flow_config);
 
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,srclken_o1", &md_cd_plat_val_ptr.srclken_o1_bit);
+		"mediatek,srclken-o1", &md_cd_plat_val_ptr.srclken_o1_bit);
+	if (ret < 0)
+		ret = of_property_read_u32(dev_ptr->dev.of_node,
+			"mediatek,srclken_o1", &md_cd_plat_val_ptr.srclken_o1_bit);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG,
 			"%s:get DTS: srclken_o1 fail, no need set\n",
@@ -1728,6 +1753,10 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 
 	/* Get spm sleep base */
 	md_cd_plat_val_ptr.spm_sleep_base =
+			syscon_regmap_lookup_by_phandle(dev_ptr->dev.of_node,
+			"ccci-spmsleep");
+	if (IS_ERR(md_cd_plat_val_ptr.spm_sleep_base))
+		md_cd_plat_val_ptr.spm_sleep_base =
 			syscon_regmap_lookup_by_phandle(dev_ptr->dev.of_node,
 			"ccci_spmsleep");
 	if (IS_ERR(md_cd_plat_val_ptr.spm_sleep_base))
