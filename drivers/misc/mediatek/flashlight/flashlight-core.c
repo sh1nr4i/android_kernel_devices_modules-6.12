@@ -903,6 +903,10 @@ static long _flashlight_ioctl(
 	case FLASH_IOC_GET_DUTY_CURRENT:
 	case FLASH_IOC_GET_HW_FAULT:
 	case FLASH_IOC_GET_HW_FAULT2:
+	case FLASH_IOC_GET_PRE_ON_TIME_MS:
+	case FLASH_IOC_GET_PRE_ON_TIME_MS_DUTY:
+	case FLASH_IOC_GET_THERMAL_MAX_STATE:
+	case FLASH_IOC_GET_THERMAL_CUR_STATE:
 		if (fdev->ops) {
 			ret = fdev->ops->flashlight_ioctl(
 					cmd, (unsigned long)&fl_dev_arg);
