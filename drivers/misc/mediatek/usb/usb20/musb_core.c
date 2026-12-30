@@ -4060,11 +4060,11 @@ void do_connection_work(struct work_struct *data)
 			DBG(0, "already lock\n");
 		}
 
+		/* Set USB phy mode before musb_start() asserts SOFTCONN on D+. */
+		set_usb_phy_mode(PHY_MODE_USB_DEVICE);
 		/* note this already put SOFTCON */
 		musb_start(mtk_musb);
 		usb_clk_state = OFF_TO_ON;
-		/* Set USB phy mode here. */
-		set_usb_phy_mode(PHY_MODE_USB_DEVICE);
 
 	} else if (mtk_musb->power && (usb_on == false)) {
 		/* Set USB phy mode to INVALID */

@@ -1360,6 +1360,7 @@ static void rt1711_shutdown(struct i2c_client *client)
 
 	disable_irq(chip->irq);
 	tcpm_shutdown(chip->tcpc);
+	chip->is_deinit = true;
 }
 
 #if IS_ENABLED(CONFIG_PM_SLEEP)

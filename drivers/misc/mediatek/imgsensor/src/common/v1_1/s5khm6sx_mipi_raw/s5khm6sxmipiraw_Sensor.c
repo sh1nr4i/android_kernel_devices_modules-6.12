@@ -182,8 +182,8 @@ static struct imgsensor_info_struct imgsensor_info = {
 	},
 	.custom3 = {
 		.pclk = 1640000000,
-		.linelength  = 22200,
-		.framelength = 9228,
+		.linelength  = 20472,
+		.framelength = 9984,
 		.startx = 0,
 		.starty = 0,
 		.grabwindow_width  = 12000,

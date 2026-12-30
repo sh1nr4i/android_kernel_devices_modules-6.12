@@ -4386,8 +4386,13 @@ static signed int FDVT_probe(struct platform_device *pDev)
 	 * before fake IOMMU node (mtk_iommu_fake_aie@0 without reg).
 	 */
 	if (nr_fdvt_devs == 0 && !of_get_property(pDev->dev.of_node, "reg", NULL)) {
-		log_inf("Deferring non-reg node %s until real AIE probes\n",
-			pDev->dev.of_node->name);
+		static bool deferred_logged;
+
+		if (!deferred_logged) {
+			deferred_logged = true;
+			log_inf("Deferring non-reg node %s until real AIE probes\n",
+				pDev->dev.of_node->name);
+		}
 		return -EPROBE_DEFER;
 	}
 

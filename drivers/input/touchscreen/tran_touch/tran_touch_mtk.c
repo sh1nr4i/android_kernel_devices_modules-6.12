@@ -252,6 +252,9 @@ void proximity_init(struct tran_ts_core *ts)
 	ts->ps_data.event = TRAN_PS_EVENT_DEFAULT;
 }
 
+/* Keep registration flag module-local to preserve struct tran_ts_core ABI. */
+static bool g_disp_notify_registered;
+
 static int mtk_register_dsp_notify(struct tran_ts_core *ts)
 {
 	int ret;
@@ -260,6 +263,8 @@ static int mtk_register_dsp_notify(struct tran_ts_core *ts)
 	ret = mtk_disp_notifier_register("Tran Touch", &ts->disp_notifier);
 	if (ret)
 		tran_err("Failed to register disp notifier client:%d\n", ret);
+	else
+		g_disp_notify_registered = true;
 
 	return ret;
 }
@@ -268,8 +273,12 @@ static int mtk_unregister_dsp_notify(struct tran_ts_core *ts)
 {
 	int ret;
 
+	if (!g_disp_notify_registered)
+		return 0;
+
 	ret = mtk_disp_notifier_unregister(&ts->disp_notifier);
-	if (ret)
+	g_disp_notify_registered = false;
+	if (ret && system_state < SYSTEM_HALT)
 		tran_err("Error occurred while unregistering disp_notifier.\n\n");
 
 	return ret;

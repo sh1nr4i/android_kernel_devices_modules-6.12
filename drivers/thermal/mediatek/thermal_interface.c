@@ -402,7 +402,7 @@ int _backlight_changed_event(struct notifier_block *nb, unsigned long event,
 
 	ret = scrn_genl_send_to_user((void *)&SCRN_Status, sizeof(struct _SCRN_THRM_PACKAGE));
 	if (ret)
-		pr_info("Failed to send screen status");
+		pr_info_ratelimited("Failed to send screen status\n");
 	else
 		scrn_status_changed = 0;
 	mutex_unlock(&scrn_changed_lock);
@@ -732,6 +732,18 @@ static void write_ttj(int user, unsigned int cpu_ttj, unsigned int gpu_ttj,
 	else if (user == JATM_OFF)
 		tm_data.tj_info.jatm_on = 0;
 	else if (user == CATM) {
+		/*
+		 * Prevent thermal_core [mtk-skin-control] from crushing target
+		 * junction temp down to 55C (650 MHz CPU ceiling) at 46C skin.
+		 * Floor at 74C (matching lynera 5.10 control_temp); real
+		 * throttling above 74C remains fully active.
+		 */
+		if (cpu_ttj > 0 && cpu_ttj < 74000)
+			cpu_ttj = 74000;
+		if (gpu_ttj > 0 && gpu_ttj < 74000)
+			gpu_ttj = 74000;
+		if (apu_ttj > 0 && apu_ttj < 74000)
+			apu_ttj = 74000;
 		tm_data.tj_info.catm_cpu_ttj = cpu_ttj;
 		tm_data.tj_info.catm_gpu_ttj = gpu_ttj;
 		tm_data.tj_info.catm_apu_ttj = apu_ttj;
@@ -1823,7 +1835,7 @@ static ssize_t vtskin_temp_show(struct kobject *kobj,
 	int len = 0;
 
 	len = snprintf(buf, PAGE_SIZE, "%d\n", therm_intf_read_csram_s32(VTSKIN));
-	if (len < 0 || len >= sizeof(buf))
+	if (len < 0 || len >= PAGE_SIZE)
 		pr_info("%s: snprintf return negative and buf %s\n", __func__, buf);
 
 	return len;
@@ -1891,7 +1903,7 @@ int get_dram_data_rate(char *buf, size_t size)
 #if IS_ENABLED(CONFIG_MTK_DRAMC)
 	len = snprintf(buf, size, "%d\n",
 		mtk_dramc_get_data_rate());
-	if (len < 0 || len >= sizeof(buf))
+	if (len < 0 || len >= size)
 		pr_info("%s: snprintf return negative and buf %s\n", __func__, buf);
 #endif
 	return len;
@@ -2980,12 +2992,13 @@ static void __used dump_thermal_log(void)
 	if (ret != 3)
 		pr_info("Error: apu sccanf error, ret=%d\n", ret);
 
-	if (get_dram_data_rate(read_buf, sizeof(read_buf)) > 0)
+	if (get_dram_data_rate(read_buf, sizeof(read_buf)) > 0 && read_buf[0] != '\0') {
 		ret = kstrtoint(read_buf, 10, &dram_data_rate);
-	else
-		ret = 0;
-	if (ret != 0)
-		pr_info("Error: ddr sccanf error, ret=%d\n", ret);
+		if (ret != 0)
+			pr_info("Error: ddr sccanf error, ret=%d\n", ret);
+	} else {
+		dram_data_rate = 0;
+	}
 
 	pr_info("[thermal][C(l)(c)][G(l)(c)][A(l)(c)][TH][D]=[(%d/%d/%d)(%d/%d/%d)][(%d)(%d)][(%d)(%d)][%d][%d]\n",
 		cl0/1000, cl1/1000, cl2/1000, cc0/1000, cc1/1000, cc2/1000, gl/1000, gc/1000,

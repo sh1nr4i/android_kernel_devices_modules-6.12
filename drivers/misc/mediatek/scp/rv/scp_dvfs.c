@@ -173,6 +173,8 @@ static struct scp_dvfs_hw g_dvfs_dev;
 static struct regulator *dvfsrc_vscp_power;
 static struct regulator *reg_vcore;
 static struct regulator *reg_vsram;
+static bool reg_vcore_enabled;
+static bool reg_vsram_enabled;
 
 static int scp_pm_event(struct notifier_block *notifier, unsigned long pm_event, void *unused);
 
@@ -333,13 +335,24 @@ int scp_resource_req(unsigned int req_type)
 static int scp_set_scp2spm_vol(unsigned int spm_opp)
 {
 	struct arm_smccc_res res;
+	static bool unsupported;
+
+	if (unsupported)
+		return 0;
 
 	arm_smccc_smc(MTK_SIP_SCP_DVFS_CONTROL, SCP2SPM_VOL_SET,
 		spm_opp, 0, 0, 0, 0, 0, &res);
 
-	if (res.a0)
+	if (res.a0) {
+		if ((int64_t)res.a0 < 0 && (int64_t)res.a0 >= -4095) {
+			pr_notice("[%s] SMC unsupported (%ld), skipping future calls\n",
+				__func__, (long)res.a0);
+			unsupported = true;
+			return 0;
+		}
 		pr_notice("[%s] smc call failed with error: %lu\n",
 		__func__, res.a0);
+	}
 	return res.a0;
 }
 
@@ -1451,8 +1464,12 @@ static void __init mt_pmic_sshub_init(void)
 
 		if (regulator_enable(reg_vcore) != 0)
 			pr_notice("Enable vcore failed!!!\n");
+		else
+			reg_vcore_enabled = true;
 		if (regulator_enable(reg_vsram) != 0)
 			pr_notice("Enable vsram failed!!!\n");
+		else
+			reg_vsram_enabled = true;
 	}
 #endif
 }
@@ -2984,6 +3001,19 @@ DTS_INIT_FAILED:
  ****************************************/
 static void mt_scp_dvfs_pdrv_remove(struct platform_device *pdev)
 {
+	if (reg_vsram_enabled && !IS_ERR_OR_NULL(reg_vsram)) {
+		regulator_disable(reg_vsram);
+		reg_vsram_enabled = false;
+	}
+	if (reg_vcore_enabled && !IS_ERR_OR_NULL(reg_vcore)) {
+		regulator_disable(reg_vcore);
+		reg_vcore_enabled = false;
+	}
+	if (!IS_ERR_OR_NULL(dvfsrc_vscp_power)) {
+		regulator_put(dvfsrc_vscp_power);
+		dvfsrc_vscp_power = NULL;
+	}
+
 	if (!scp_dvfs_feature_enable()) {
 		pr_notice("bypass scp dvfs pdrv remove\n");
 		return;

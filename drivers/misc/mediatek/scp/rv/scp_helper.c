@@ -2193,16 +2193,22 @@ void scp_sys_reset_ws(struct work_struct *ws)
 	if (scpreg.secure_dump) {
 		if ((scp_reset_type == RESET_TYPE_TIMEOUT) ||
 			(scp_reset_type == RESET_TYPE_AWAKE)) {
+			uint64_t rset;
+
 			scp_reset_wait_timeout();
-			scp_do_rstn_set(0);
-			pr_notice("[SCP] rstn core0 %x core1 %x\n",
+			rset = scp_do_rstn_set(0);
+			pr_notice("[SCP] rstn_set(0)=0x%llx core0 %x core1 %x\n",
+			(unsigned long long)rset,
 			readl(R_CORE0_SW_RSTN_SET), readl(R_CORE1_SW_RSTN_SET));
 		} else {
+			uint64_t rset;
+
 			/* reset type scp WDT or CMD*/
 			/* make sure scp is in idle state */
 			scp_reset_wait_timeout();
-			scp_do_rstn_set(1); /* write CORE_REBOOT_OK to SCP_GPR_CORE0_REBOOT */
-			pr_notice("[SCP] rstn core0 %x core1 %x\n",
+			rset = scp_do_rstn_set(1); /* write CORE_REBOOT_OK to SCP_GPR_CORE0_REBOOT */
+			pr_notice("[SCP] rstn_set(1)=0x%llx core0 %x core1 %x\n",
+			(unsigned long long)rset,
 			readl(R_CORE0_SW_RSTN_SET), readl(R_CORE1_SW_RSTN_SET));
 		}
 	} else {
@@ -2248,11 +2254,14 @@ void scp_sys_reset_ws(struct work_struct *ws)
 
 #if SCP_RESERVED_MEM && IS_ENABLED(CONFIG_OF_RESERVED_MEM)
 	if (scpreg.secure_dump) {
+		uint64_t rclr;
+
 		pr_notice("[SCP] start scp\n");
 		/* Setup dram reserved address and size for scp*/
 		/* start scp */
-		scp_do_rstn_clr();
-		pr_notice("[SCP] rstn core0 %x\n", readl(R_CORE0_SW_RSTN_CLR));
+		rclr = scp_do_rstn_clr();
+		pr_notice("[SCP] rstn_clr=0x%llx core0 %x\n",
+			(unsigned long long)rclr, readl(R_CORE0_SW_RSTN_CLR));
 	} else {
 #else
 	{
@@ -2353,23 +2362,45 @@ void scp_region_info_init(void)
 	pr_debug("[SCP] scp_region_info_init\n");
 	/*get scp loader/firmware info from tfa. */
 	if (scpreg.secure_dump) {
+		bool smc_ok = true;
 
-		for (i = 0; i < sizeof(scp_region_info_copy_arr)/sizeof(uint32_t); i++)
-			scp_region_info_copy_arr[i] = scp_do_get_region_info(i);
+		for (i = 0; i < sizeof(scp_region_info_copy_arr)/sizeof(uint32_t); i++) {
+			uint64_t val = scp_do_get_region_info(i);
 
-		memcpy_from_scp(&scp_region_info_copy,
-			&scp_region_info_copy_arr, sizeof(scp_region_info_copy));
+			/* MT6789 TF-A does not implement GET_REGION_INFO (op 10) and
+			 * returns negative errno (e.g. -5 / 0xfffffffb). Fall back to
+			 * reading region info from SCP SRAM like stock 5.10 scp.ko.
+			 */
+			if (i == 0 && (int64_t)val < 0 && (int64_t)val >= -4095) {
+				pr_notice("[SCP] GET_REGION_INFO SMC unsupported (%lld), reading SCP SRAM\n",
+					  (long long)(int64_t)val);
+				smc_ok = false;
+				break;
+			}
+			scp_region_info_copy_arr[i] = (uint32_t)val;
+		}
 
-	} else {
+		if (smc_ok) {
+			memcpy_from_scp(&scp_region_info_copy,
+				&scp_region_info_copy_arr, sizeof(scp_region_info_copy));
+			return;
+		}
+	}
 #else
 	{
 #endif
 		/*get scp loader/firmware info from scp sram*/
+		if (!SCP_TCM) {
+			pr_notice("[SCP] SCP_TCM is NULL, skipping region info read\n");
+			return;
+		}
 		scp_region_info = (SCP_TCM + SCP_REGION_INFO_OFFSET);
 		pr_debug("[SCP] scp_region_info = %p\n", scp_region_info);
 		memcpy_from_scp(&scp_region_info_copy,
 			scp_region_info, sizeof(scp_region_info_copy));
+#if !(SCP_RESERVED_MEM && IS_ENABLED(CONFIG_OF_RESERVED_MEM))
 	}
+#endif
 }
 #else
 void scp_region_info_init(void) {}
@@ -3018,10 +3049,8 @@ static int scp_device_probe(struct platform_device *pdev)
 
 	if (strcmp(core_status, "enable") != 0)
 		pr_notice("[SCP] core_0 not enable\n");
-	else {
+	else
 		pr_debug("[SCP] core_0 enable\n");
-		scp_enable[SCP_A_ID] = 1;
-	}
 
 	of_property_read_string(pdev->dev.of_node, "scp-hwvoter", &scp_hwvoter);
 	if (scp_hwvoter) {
@@ -3305,6 +3334,9 @@ static int scp_device_probe(struct platform_device *pdev)
 			return -1;
 		}
 	}
+
+	if (!ret && !strcmp(core_status, "enable"))
+		scp_enable[SCP_A_ID] = 1;
 
 	return ret;
 }

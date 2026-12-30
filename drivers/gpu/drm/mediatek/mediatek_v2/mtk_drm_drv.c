@@ -9707,6 +9707,11 @@ int mtk_drm_ioctl_get_all_connector_panel_info(struct drm_device *dev, void *dat
 	check_only_mode = (__panel_ctx.connector_cnt == -1);
 	/* need copy_from_user */
 	if (check_only_mode == false) {
+		if (__panel_ctx.connector_cnt <= 0 || __panel_ctx.connector_cnt > 16) {
+			DDPPR_ERR("%s invalid connector_cnt %d\n", __func__,
+				  __panel_ctx.connector_cnt);
+			return -EINVAL;
+		}
 		ptr = panel_ctx->connector_obj_id;
 		__panel_ctx.connector_obj_id =
 			vmalloc(sizeof(unsigned int) * __panel_ctx.connector_cnt);
@@ -11551,6 +11556,121 @@ EXPORT_SYMBOL(mtk_drm_compat_ioctl);
 
 extern int mtk_layering_rule_ioctl_510(struct file *file, unsigned int cmd,
 				       unsigned long arg);
+extern int mtk_aal_ioctl_510(struct file *file, unsigned int cmd,
+			     unsigned long arg);
+
+struct mtk_drm_panels_info_510 {
+	int connector_cnt;
+	int default_connector_id;
+	unsigned int __user *connector_obj_id;
+	char __user * __user *panel_name;
+	unsigned int __user *dsi_mode;
+};
+
+_Static_assert(sizeof(struct mtk_drm_panels_info_510) == 32,
+	       "mtk_drm_panels_info_510");
+
+static int mtk_get_panels_info_510(struct file *filp, unsigned long arg)
+{
+	struct drm_file *file_priv = filp->private_data;
+	struct drm_device *dev = file_priv->minor->dev;
+	struct mtk_drm_private *private;
+	struct mtk_ddp_comp *dsi_comp;
+	struct mtk_drm_panels_info_510 u510;
+	struct mtk_drm_panels_info kctx = {0};
+	void __user * __user *panel_uptr = NULL;
+	int i, ret = 0;
+
+	if (copy_from_user(&u510, (void __user *)arg, sizeof(u510)))
+		return -EFAULT;
+	if (!dev)
+		return -ENODEV;
+	private = dev->dev_private;
+	dsi_comp = private->ddp_comp[DDP_COMPONENT_DSI0];
+	if (!dsi_comp)
+		dsi_comp = private->ddp_comp[DDP_COMPONENT_DSI1];
+	if (!dsi_comp)
+		return -ENXIO;
+
+	kctx.connector_cnt = u510.connector_cnt;
+	if (kctx.connector_cnt != -1) {
+		if (kctx.connector_cnt <= 0 || kctx.connector_cnt > 16)
+			return -EINVAL;
+		kctx.connector_obj_id =
+			vzalloc(sizeof(unsigned int) * kctx.connector_cnt);
+		kctx.possible_crtc =
+			vzalloc(sizeof(unsigned int *) * kctx.connector_cnt);
+		kctx.panel_name =
+			vzalloc(sizeof(char *) * kctx.connector_cnt);
+		kctx.dsi_mode =
+			vzalloc(sizeof(unsigned int) * kctx.connector_cnt);
+		if (!kctx.connector_obj_id || !kctx.possible_crtc ||
+		    !kctx.panel_name || !kctx.dsi_mode) {
+			ret = -ENOMEM;
+			goto out_free;
+		}
+		for (i = 0; i < kctx.connector_cnt; ++i) {
+			kctx.possible_crtc[i] =
+				vzalloc(sizeof(unsigned int) * MAX_CRTC_CNT);
+			kctx.panel_name[i] =
+				vzalloc(sizeof(char) * GET_PANELS_STR_LEN);
+			if (!kctx.possible_crtc[i] || !kctx.panel_name[i]) {
+				ret = -ENOMEM;
+				goto out_free;
+			}
+		}
+	}
+
+	mtk_ddp_comp_io_cmd(dsi_comp, NULL, GET_ALL_CONNECTOR_PANEL_NAME, &kctx);
+
+	if (u510.connector_cnt == -1) {
+		u510.connector_cnt = kctx.connector_cnt;
+		u510.default_connector_id = kctx.default_connector_id;
+		return copy_to_user((void __user *)arg, &u510, sizeof(u510)) ?
+		       -EFAULT : 0;
+	}
+
+	if (u510.connector_obj_id &&
+	    copy_to_user(u510.connector_obj_id, kctx.connector_obj_id,
+			 sizeof(unsigned int) * kctx.connector_cnt)) {
+		ret = -EINVAL;
+		goto out_free;
+	}
+	if (u510.panel_name) {
+		panel_uptr = vmalloc(sizeof(void __user *) * kctx.connector_cnt);
+		if (!panel_uptr) {
+			ret = -ENOMEM;
+			goto out_free;
+		}
+		if (copy_from_user(panel_uptr, u510.panel_name,
+				   sizeof(void __user *) * kctx.connector_cnt)) {
+			ret = -EINVAL;
+			goto out_free;
+		}
+		for (i = 0; i < kctx.connector_cnt; ++i) {
+			if (copy_to_user(panel_uptr[i], kctx.panel_name[i],
+					 sizeof(char) * GET_PANELS_STR_LEN)) {
+				ret = -EINVAL;
+				goto out_free;
+			}
+		}
+	}
+out_free:
+	vfree(panel_uptr);
+	if (u510.connector_cnt > 0 && u510.connector_cnt <= 16) {
+		for (i = 0; i < u510.connector_cnt; ++i) {
+			if (kctx.possible_crtc)
+				vfree(kctx.possible_crtc[i]);
+			if (kctx.panel_name)
+				vfree(kctx.panel_name[i]);
+		}
+	}
+	vfree(kctx.connector_obj_id);
+	vfree(kctx.possible_crtc);
+	vfree(kctx.panel_name);
+	vfree(kctx.dsi_mode);
+	return ret;
+}
 
 static long mtk_drm_unlocked_ioctl(struct file *filp, unsigned int cmd,
 				   unsigned long arg)
@@ -11558,6 +11678,20 @@ static long mtk_drm_unlocked_ioctl(struct file *filp, unsigned int cmd,
 	/* Match Android 12/14 (5.10) DRM_IOCTL_MTK_LAYERING_RULE (168 B) */
 	if (cmd == 0xc0a86445U)
 		return mtk_layering_rule_ioctl_510(filp, cmd, arg);
+	/* Match Android 12/14 (5.10) DRM_IOCTL_MTK_AAL_* (0x70..0x75) */
+	if (cmd == 0xc1246470U || cmd == 0xc2d06471U || cmd == 0xc1206472U ||
+	    cmd == 0xc0046473U || cmd == 0xc0086474U || cmd == 0xc00c6475U)
+		return mtk_aal_ioctl_510(filp, cmd, arg);
+	/* Match Android 12/14 (5.10) DRM_IOCTL_MTK_GET_PANELS_INFO (32 B) */
+	if (cmd == 0xc020649aU)
+		return mtk_get_panels_info_510(filp, arg);
+	/* Match Android 12/14 (5.10) PQ ioctls */
+	if (cmd == 0xc004644cU || cmd == 0xe004645dU || cmd == 0xc080645fU ||
+	    cmd == 0xc03c6460U || cmd == 0xc0046461U || cmd == 0xc0046462U ||
+	    cmd == 0xf4e06465U || cmd == 0xc5e06466U || cmd == 0xc004646aU ||
+	    cmd == 0xc014646bU || cmd == 0xc0086483U || cmd == 0xc0046489U ||
+	    cmd == 0xc00c6494U || cmd == 0xc00c6495U || cmd == 0xc0016498U)
+		return mtk_pq_ioctl_510(filp, cmd, arg);
 	return drm_ioctl(filp, cmd, arg);
 }
 

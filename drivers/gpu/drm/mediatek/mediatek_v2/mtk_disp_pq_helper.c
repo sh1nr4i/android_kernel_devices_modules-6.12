@@ -22,6 +22,7 @@
 #include "mtk_drm_crtc.h"
 #include "mtk_drm_mmp.h"
 #include "mtk_disp_pq_helper.h"
+#include <drm/drm_file.h>
 
 int disp_pq_proxy_virtual_set_hw_relay(struct drm_crtc *crtc, void *data, int size);
 int disp_pq_proxy_virtual_get_pq_caps(struct drm_crtc *crtc, unsigned int cmd,
@@ -1652,4 +1653,382 @@ int disp_pq_proxy_virtual_get_pq_caps(struct drm_crtc *crtc,
 			mtk_ddp_comp_io_cmd(comp, NULL, GET_PQ_CAPS, pq_caps);
 	}
 	return 0;
+}
+
+
+/* Android 12/14 (5.10) DRM PQ compat shim */
+extern int mtk_drm_get_master_info_ioctl(struct drm_device *dev,
+					 void *data, struct drm_file *file_priv);
+extern int disp_ccorr_wait_irq_510(struct mtk_ddp_comp *comp, int *irq_val);
+extern int disp_ccorr_eventctl(struct mtk_ddp_comp *comp, void *data);
+extern int disp_ccorr_act_sbd_cv_mode(struct mtk_ddp_comp *comp, void *data);
+extern int mtk_drm_ioctl_ccorr_get_pq_caps(struct drm_device *dev, void *data,
+					   struct drm_file *file_priv);
+extern int disp_color_act_set_pqindex(struct mtk_ddp_comp *comp, void *data);
+extern int disp_color_act_set_window(struct mtk_ddp_comp *comp, void *data);
+extern void disp_color_bypass(struct mtk_ddp_comp *comp, int bypass, int caller,
+			      struct cmdq_pkt *handle);
+extern void disp_gamma_bypass_510(struct mtk_ddp_comp *comp, int bypass,
+				  struct cmdq_pkt *handle);
+
+struct DISPLAY_PQ_T_510 {
+	unsigned int GLOBAL_SAT[GLOBAL_SAT_SIZE];
+	unsigned int CONTRAST[CONTRAST_SIZE];
+	unsigned int BRIGHTNESS[BRIGHTNESS_SIZE];
+	unsigned int PARTIAL_Y[PARTIAL_Y_INDEX][PARTIAL_Y_SIZE];
+	unsigned int PURP_TONE_S[COLOR_TUNING_INDEX]
+				[PQ_PARTIALS_CONTROL][PURP_TONE_SIZE];
+	unsigned int SKIN_TONE_S[COLOR_TUNING_INDEX]
+				[PQ_PARTIALS_CONTROL][SKIN_TONE_SIZE];
+	unsigned int GRASS_TONE_S[COLOR_TUNING_INDEX]
+				 [PQ_PARTIALS_CONTROL][GRASS_TONE_SIZE];
+	unsigned int SKY_TONE_S[COLOR_TUNING_INDEX]
+			       [PQ_PARTIALS_CONTROL][SKY_TONE_SIZE];
+	unsigned int PURP_TONE_H[COLOR_TUNING_INDEX][PURP_TONE_SIZE];
+	unsigned int SKIN_TONE_H[COLOR_TUNING_INDEX][SKIN_TONE_SIZE];
+	unsigned int GRASS_TONE_H[COLOR_TUNING_INDEX][GRASS_TONE_SIZE];
+	unsigned int SKY_TONE_H[COLOR_TUNING_INDEX][SKY_TONE_SIZE];
+	unsigned int CCORR_COEF[CCORR_COEF_CNT][3][3];
+	unsigned int S_GAIN_BY_Y[5][S_GAIN_BY_Y_HUE_PHASE_CNT];
+	unsigned int S_GAIN_BY_Y_EN;
+	unsigned int COLOR_3D[4][COLOR_3D_WINDOW_CNT][COLOR_3D_WINDOW_SIZE];
+};
+
+_Static_assert(sizeof(struct DISPLAY_PQ_T_510) == 13536, "DISPLAY_PQ_T_510");
+_Static_assert(sizeof(struct DISPLAY_COLOR_REG) == 1504, "DISPLAY_COLOR_REG");
+_Static_assert(sizeof(struct DRM_DISP_CCORR_COEF_T) == 60, "DRM_DISP_CCORR_COEF_T");
+_Static_assert(sizeof(struct DISP_GAMMA_12BIT_LUT_T) == 8196, "DISP_GAMMA_12BIT_LUT_T");
+_Static_assert(sizeof(struct DISP_PQ_WIN_PARAM) == 20, "DISP_PQ_WIN_PARAM");
+_Static_assert(sizeof(struct DISP_DITHER_PARAM) == 8, "DISP_DITHER_PARAM");
+_Static_assert(sizeof(struct mtk_drm_pq_caps_info) == 12, "mtk_drm_pq_caps_info");
+
+#define DRM_IOCTL_MTK_GET_MASTER_INFO_510     0xc004644cU
+#define DRM_IOCTL_MTK_SET_12BIT_GAMMALUT_510  0xe004645dU
+#define DRM_IOCTL_MTK_PQ_PERSIST_PROP_510     0xc080645fU
+#define DRM_IOCTL_MTK_SET_CCORR_510           0xc03c6460U
+#define DRM_IOCTL_MTK_CCORR_EVENTCTL_510      0xc0046461U
+#define DRM_IOCTL_MTK_CCORR_GET_IRQ_510       0xc0046462U
+#define DRM_IOCTL_MTK_SET_PQINDEX_510         0xf4e06465U
+#define DRM_IOCTL_MTK_SET_COLOR_REG_510       0xc5e06466U
+#define DRM_IOCTL_MTK_BYPASS_COLOR_510        0xc004646aU
+#define DRM_IOCTL_MTK_PQ_SET_WINDOW_510       0xc014646bU
+#define DRM_IOCTL_MTK_SET_DITHER_PARAM_510    0xc0086483U
+#define DRM_IOCTL_MTK_BYPASS_DISP_GAMMA_510   0xc0046489U
+#define DRM_IOCTL_MTK_GET_PQ_CAPS_510         0xc00c6494U
+#define DRM_IOCTL_MTK_SET_PQ_CAPS_510         0xc00c6495U
+#define DRM_IOCTL_MTK_AIBLD_CV_MODE_510       0xc0016498U
+
+static bool pq_510_has_nonzero_u32(const unsigned int *arr, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (arr[i])
+			return true;
+	return false;
+}
+
+static void pq_510_cmdq_cb(struct cmdq_cb_data data)
+{
+	struct mtk_cmdq_cb_data *cb_data = data.data;
+
+	if (cb_data) {
+		if (cb_data->cmdq_handle)
+			cmdq_pkt_destroy(cb_data->cmdq_handle);
+		kfree(cb_data);
+	}
+}
+
+static struct drm_crtc *pq_510_get_primary_crtc(struct drm_device *dev,
+						struct mtk_ddp_comp **comp_out,
+						enum mtk_ddp_comp_type type,
+						bool need_comp, int *err_out)
+{
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	struct mtk_ddp_comp *comp = NULL;
+
+	drm_for_each_crtc(crtc, dev) {
+		if (drm_crtc_index(crtc) != 0)
+			continue;
+		mtk_crtc = to_mtk_crtc(crtc);
+		if (!mtk_crtc || !mtk_crtc->pq_data ||
+		    atomic_read(&mtk_crtc->pq_data->pipe_info_filled) != 1) {
+			*err_out = -EAGAIN;
+			return NULL;
+		}
+		if (need_comp) {
+			comp = mtk_ddp_comp_sel_in_cur_crtc_path(mtk_crtc, type, 0);
+			if (!comp) {
+				*err_out = -ENODEV;
+				return NULL;
+			}
+			*comp_out = comp;
+		}
+		return crtc;
+	}
+	*err_out = -ENODEV;
+	return NULL;
+}
+
+static int pq_510_exec_cmdq(struct drm_crtc *crtc, struct mtk_ddp_comp *comp,
+			    unsigned int pq_cmd, void *kdata, unsigned int ksize,
+			    int bypass_op, int bypass_val)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	struct cmdq_client *client = mtk_crtc->gce_obj.client[CLIENT_CFG];
+	struct cmdq_pkt *pkt;
+	struct mtk_cmdq_cb_data *cb_data;
+	int ret = 0;
+
+	if (!mtk_crtc->enabled || !client)
+		return 0;
+
+	pkt = cmdq_pkt_create(client);
+	if (!pkt)
+		return -ENOMEM;
+
+	mtk_vidle_user_power_keep_by_gce(DISP_VIDLE_USER_DISP_CMDQ, pkt,
+					 mtk_get_gpr(mtk_crtc, pkt));
+	if (mtk_crtc_with_sub_path(crtc, mtk_crtc->ddp_mode))
+		mtk_crtc_wait_frame_done(mtk_crtc, pkt, DDP_SECOND_PATH, 0);
+	else
+		mtk_crtc_wait_frame_done(mtk_crtc, pkt, DDP_FIRST_PATH, 0);
+
+	if (bypass_op == 1)
+		disp_color_bypass(comp, bypass_val, PQ_FEATURE_DEFAULT, pkt);
+	else if (bypass_op == 2)
+		disp_gamma_bypass_510(comp, bypass_val, pkt);
+	else
+		ret = mtk_ddp_comp_pq_frame_config(comp, pkt, pq_cmd, kdata, ksize);
+
+	mtk_vidle_user_power_release_by_gce(DISP_VIDLE_USER_DISP_CMDQ, pkt);
+	if (ret < 0) {
+		cmdq_pkt_destroy(pkt);
+		return ret;
+	}
+
+	cb_data = kzalloc(sizeof(*cb_data), GFP_KERNEL);
+	if (!cb_data) {
+		cmdq_pkt_destroy(pkt);
+		return -ENOMEM;
+	}
+	cb_data->crtc = crtc;
+	cb_data->cmdq_handle = pkt;
+
+	DDP_MUTEX_LOCK_CONDITION(&mtk_crtc->lock, __func__, __LINE__, false);
+	if (!mtk_crtc->enabled) {
+		cmdq_pkt_destroy(pkt);
+		kfree(cb_data);
+		DDP_MUTEX_UNLOCK_CONDITION(&mtk_crtc->lock, __func__, __LINE__, false);
+		return 0;
+	}
+
+	mtk_drm_idlemgr_kick(__func__, crtc, false);
+	mtk_vidle_user_power_keep(DISP_VIDLE_USER_CRTC);
+	if (cmdq_pkt_flush_threaded(pkt, pq_510_cmdq_cb, cb_data) < 0) {
+		kfree(cb_data);
+		ret = -EIO;
+	} else if (!mtk_drm_use_retrigger(priv)) {
+		mtk_crtc_check_trigger(mtk_crtc,
+				       mtk_crtc->msync2.msync_frame_status,
+				       false);
+	}
+	mtk_vidle_user_power_release(DISP_VIDLE_USER_CRTC);
+	DDP_MUTEX_UNLOCK_CONDITION(&mtk_crtc->lock, __func__, __LINE__, false);
+	return ret;
+}
+
+int mtk_pq_ioctl_510(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct drm_file *file_priv = file->private_data;
+	struct drm_device *dev = file_priv->minor->dev;
+	struct drm_crtc *crtc;
+	struct mtk_ddp_comp *comp = NULL;
+	void __user *argp = (void __user *)arg;
+	int err = 0;
+
+	switch (cmd) {
+	case DRM_IOCTL_MTK_GET_MASTER_INFO_510: {
+		int is_master = 0;
+
+		err = mtk_drm_get_master_info_ioctl(dev, &is_master, file_priv);
+		if (err)
+			return err;
+		return copy_to_user(argp, &is_master, sizeof(is_master)) ? -EFAULT : 0;
+	}
+	case DRM_IOCTL_MTK_CCORR_EVENTCTL_510: {
+		int enabled = 0;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_CCORR, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&enabled, argp, sizeof(enabled)))
+			return -EFAULT;
+		if (!to_mtk_crtc(crtc)->enabled)
+			return 0;
+		return disp_ccorr_eventctl(comp, &enabled);
+	}
+	case DRM_IOCTL_MTK_CCORR_GET_IRQ_510: {
+		int irq_val = 0;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_CCORR, true, &err);
+		if (!crtc)
+			return err;
+		if (!to_mtk_crtc(crtc)->enabled)
+			return copy_to_user(argp, &irq_val, sizeof(irq_val)) ? -EFAULT : 0;
+		err = disp_ccorr_wait_irq_510(comp, &irq_val);
+		if (err)
+			return err;
+		return copy_to_user(argp, &irq_val, sizeof(irq_val)) ? -EFAULT : 0;
+	}
+	case DRM_IOCTL_MTK_SET_CCORR_510: {
+		struct DRM_DISP_CCORR_COEF_T coef;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_CCORR, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&coef, argp, sizeof(coef)))
+			return -EFAULT;
+		/* MT6789 has single non-linear ccorr0; skip linear/all-zero matrix safely */
+		if (coef.linear != DRM_DISP_NONLINEAR)
+			return 0;
+		if (!pq_510_has_nonzero_u32(&coef.coef[0][0], 9))
+			return 0;
+		return pq_510_exec_cmdq(crtc, comp, PQ_CCORR_SET_CCORR,
+				       &coef, sizeof(coef), 0, 0);
+	}
+	case DRM_IOCTL_MTK_AIBLD_CV_MODE_510: {
+		unsigned char uval = 0;
+		bool mode;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_CCORR, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&uval, argp, sizeof(uval)))
+			return -EFAULT;
+		mode = !!uval;
+		return disp_ccorr_act_sbd_cv_mode(comp, &mode);
+	}
+	case DRM_IOCTL_MTK_GET_PQ_CAPS_510: {
+		struct mtk_drm_pq_caps_info caps;
+
+		memset(&caps, 0, sizeof(caps));
+		err = mtk_drm_ioctl_ccorr_get_pq_caps(dev, &caps, file_priv);
+		if (err)
+			return err;
+		return copy_to_user(argp, &caps, sizeof(caps)) ? -EFAULT : 0;
+	}
+	case DRM_IOCTL_MTK_SET_PQ_CAPS_510:
+		return 0;
+	case DRM_IOCTL_MTK_PQ_PERSIST_PROP_510: {
+		unsigned int props[32];
+
+		crtc = pq_510_get_primary_crtc(dev, NULL, MTK_DISP_COLOR, false, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(props, argp, sizeof(props)))
+			return -EFAULT;
+		return disp_pq_proxy_virtual_get_persist_property(crtc, props);
+	}
+	case DRM_IOCTL_MTK_SET_COLOR_REG_510: {
+		struct DISPLAY_COLOR_REG *creg;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_COLOR, true, &err);
+		if (!crtc)
+			return err;
+		creg = memdup_user(argp, sizeof(*creg));
+		if (IS_ERR(creg))
+			return PTR_ERR(creg);
+		err = pq_510_exec_cmdq(crtc, comp, PQ_COLOR_SET_COLOR_REG,
+				      creg, sizeof(*creg), 0, 0);
+		kfree(creg);
+		return err;
+	}
+	case DRM_IOCTL_MTK_SET_PQINDEX_510: {
+		struct DISPLAY_PQ_T_510 *u510;
+		struct DISPLAY_PQ_T *k612;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_COLOR, true, &err);
+		if (!crtc)
+			return err;
+		u510 = memdup_user(argp, sizeof(*u510));
+		if (IS_ERR(u510))
+			return PTR_ERR(u510);
+		k612 = kzalloc(sizeof(*k612), GFP_KERNEL);
+		if (!k612) {
+			kfree(u510);
+			return -ENOMEM;
+		}
+		memcpy(k612, u510, offsetof(struct DISPLAY_PQ_T_510, COLOR_3D));
+		memcpy(k612->COLOR_3D, u510->COLOR_3D, sizeof(u510->COLOR_3D));
+		err = disp_color_act_set_pqindex(comp, k612);
+		kfree(k612);
+		kfree(u510);
+		return err;
+	}
+	case DRM_IOCTL_MTK_BYPASS_COLOR_510: {
+		int bypass = 0;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_COLOR, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&bypass, argp, sizeof(bypass)))
+			return -EFAULT;
+		return pq_510_exec_cmdq(crtc, comp, 0, NULL, 0, 1, !!bypass);
+	}
+	case DRM_IOCTL_MTK_PQ_SET_WINDOW_510: {
+		struct DISP_PQ_WIN_PARAM win;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_COLOR, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&win, argp, sizeof(win)))
+			return -EFAULT;
+		return disp_color_act_set_window(comp, &win);
+	}
+	case DRM_IOCTL_MTK_SET_12BIT_GAMMALUT_510: {
+		struct DISP_GAMMA_12BIT_LUT_T *lut;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_GAMMA, true, &err);
+		if (!crtc)
+			return err;
+		lut = memdup_user(argp, sizeof(*lut));
+		if (IS_ERR(lut))
+			return PTR_ERR(lut);
+		if (lut->hw_id >= DISP_GAMMA_TOTAL ||
+		    !pq_510_has_nonzero_u32(lut->lut_0, DISP_GAMMA_12BIT_LUT_SIZE)) {
+			kfree(lut);
+			return 0;
+		}
+		err = pq_510_exec_cmdq(crtc, comp, PQ_GAMMA_SET_12BIT_GAMMALUT,
+				      lut, sizeof(*lut), 0, 0);
+		kfree(lut);
+		return err;
+	}
+	case DRM_IOCTL_MTK_BYPASS_DISP_GAMMA_510: {
+		int bypass = 0;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_GAMMA, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&bypass, argp, sizeof(bypass)))
+			return -EFAULT;
+		return pq_510_exec_cmdq(crtc, comp, 0, NULL, 0, 2, !!bypass);
+	}
+	case DRM_IOCTL_MTK_SET_DITHER_PARAM_510: {
+		struct DISP_DITHER_PARAM dither;
+
+		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_DITHER, true, &err);
+		if (!crtc)
+			return err;
+		if (copy_from_user(&dither, argp, sizeof(dither)))
+			return -EFAULT;
+		return pq_510_exec_cmdq(crtc, comp, PQ_DITHER_SET_DITHER_PARAM,
+				       &dither, sizeof(dither), 0, 0);
+	}
+	default:
+		return -ENOTTY;
+	}
 }

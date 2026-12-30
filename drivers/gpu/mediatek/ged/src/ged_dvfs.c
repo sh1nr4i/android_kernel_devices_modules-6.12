@@ -11,7 +11,11 @@ void MTKGPUQoS_mode_ratio(int mode);
 
 #if defined(CONFIG_MTK_GPUFREQ_V2)
 #include <ged_gpufreq_v2.h>
+#if IS_ENABLED(CONFIG_MTK_GPU_LEGACY)
+#include <gpufreq_v2_legacy.h>
+#else
 #include <gpufreq_v2.h>
+#endif
 #else
 #include <ged_gpufreq_v1.h>
 #endif /* CONFIG_MTK_GPUFREQ_V2 */

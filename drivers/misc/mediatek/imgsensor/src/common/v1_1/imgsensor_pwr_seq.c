@@ -25,6 +25,19 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
+#if defined(S5KGD2SP_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_S5KGD2SP_MIPI_RAW,
+		{
+			{RST, Vol_Low, 1},
+			{DOVDD, Vol_1800, 1},
+			{DVDD, Vol_1100, 1},
+			{AVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High, 3},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
 #if defined(MOT_BOGOTA_GC32E1_MIPI_RAW)
 	{
 		SENSOR_DRVNAME_GC32E1_MIPI_RAW,
@@ -51,14 +64,31 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
-#if defined(GC02M1MACRO_MIPI_RAW)
+#if defined(GC02M1_MIPI_RAW)
 	{
-		SENSOR_DRVNAME_GC02M1MACRO_MIPI_RAW,
+		SENSOR_DRVNAME_GC02M1_MIPI_RAW,
 		{
+			{PDN, Vol_Low, 1},
 			{RST, Vol_Low, 1},
 			{DOVDD, Vol_1800, 1},
 			{AVDD, Vol_2800, 1},
 			{SensorMCLK, Vol_High, 2},
+			{PDN, Vol_High, 1},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(GC02M1MACRO_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_GC02M1MACRO_MIPI_RAW,
+		{
+			{PDN, Vol_Low, 1},
+			{RST, Vol_Low, 1},
+			{DOVDD, Vol_1800, 1},
+			{DVDD, Vol_1200, 1},
+			{AVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High, 2},
+			{PDN, Vol_High, 1},
 			{RST, Vol_High, 5},
 		},
 	},

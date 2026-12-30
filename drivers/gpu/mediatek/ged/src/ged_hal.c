@@ -18,7 +18,11 @@
 #include <mtk_gpu_utility.h>
 #if defined(CONFIG_MTK_GPUFREQ_V2)
 #include <ged_gpufreq_v2.h>
+#if IS_ENABLED(CONFIG_MTK_GPU_LEGACY)
+#include <gpufreq_v2_legacy.h>
+#else
 #include <gpufreq_v2.h>
+#endif
 #endif
 #include "ged_base.h"
 #include "ged_hal.h"
