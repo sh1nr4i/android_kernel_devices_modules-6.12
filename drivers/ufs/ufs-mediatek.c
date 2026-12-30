@@ -1864,6 +1864,11 @@ static int ufs_mtk_init(struct ufs_hba *hba)
 
 	ufs_mtk_dbg_register(hba);
 
+	/*
+	 * Initialize rpmb_sem unlocked so ufs_mtk_system_suspend() does not
+	 * permanently fail with -EBUSY when CONFIG_MTK_RPMB is disabled.
+	 */
+	sema_init(&host->rpmb_sem, 1);
 	if (host->host_id == 0)
 		ufs_mtk_rpmb_init(hba);
 
