@@ -1157,25 +1157,42 @@ static int bs_psy_get_property(struct power_supply *psy,
 
 		if (bm->gm1->fixed_uisoc != 0xffff) {
 			val->intval = bm->gm1->fixed_uisoc;
-		} else if (bs_data->bat_capacity > 0) {
+		} else if (bs_data->bat_capacity >= 0) {
 			val->intval = bs_data->bat_capacity;
 		} else if (bm->gm1 != NULL) {
 			static int last_soc = -1;
 			static unsigned long last_jiffies;
 			int vbat = bm_update_psy_property(bm->gm1, VOLTAGE_NOW);
 			int ibat_01ma = bm_update_psy_property(bm->gm1, CURRENT_NOW);
-			/* Compensate ~85 mOhm internal resistance so load spikes don't sag SOC */
-			int ocv = vbat - (ibat_01ma * 85) / 10000;
-			static const int ocv_mv[] = { 3400, 3600, 3680, 3740, 3800, 3880, 3980, 4100, 4220, 4330, 4400 };
-			static const int ocv_pct[] = {   0,   10,   20,   30,   40,   50,   65,   80,   90,   97,  100 };
+			/*
+			 * Compensate ~68 mOhm internal resistance (X678B T1 25C
+			 * profile median Rdis) so load spikes don't sag SOC,
+			 * while keeping low-end IR compensation conservative.
+			 */
+			int ocv = vbat - (ibat_01ma * 68) / 10000;
+			/*
+			 * Calibrated from X678B DTS battery0_profile_t1 (25C),
+			 * mapped with SHUTDOWN_GAUGE0_VOLTAGE (3400 mV) = 0%
+			 * and 4438 mV = 100%.
+			 */
+			static const int ocv_mv[] = {
+				3400, 3500, 3572, 3627, 3687, 3710, 3743,
+				3792, 3880, 4000, 4100, 4220, 4340, 4438
+			};
+			static const int ocv_pct[] = {
+				0, 1, 2, 3, 5, 12, 18,
+				28, 48, 60, 70, 81, 91, 100
+			};
+			const int n_pts = ARRAY_SIZE(ocv_mv);
 			int k, soc = 50;
+			unsigned long step_jiffies = 15 * HZ;
 
-			if (ocv <= ocv_mv[0]) {
-				soc = 1;
-			} else if (ocv >= ocv_mv[10]) {
+			if (vbat <= 3300 || ocv <= ocv_mv[0]) {
+				soc = 0;
+			} else if (ocv >= ocv_mv[n_pts - 1]) {
 				soc = 100;
 			} else {
-				for (k = 0; k < 10; k++) {
+				for (k = 0; k < n_pts - 1; k++) {
 					if (ocv >= ocv_mv[k] && ocv <= ocv_mv[k + 1]) {
 						soc = ocv_pct[k] + (ocv - ocv_mv[k]) *
 							(ocv_pct[k + 1] - ocv_pct[k]) /
@@ -1184,16 +1201,20 @@ static int bs_psy_get_property(struct power_supply *psy,
 					}
 				}
 			}
-			soc = clamp(soc, 1, 100);
-			if (last_soc < 0) {
+			soc = clamp(soc, 0, 100);
+			if (last_soc < 0 || (soc == 0 && (ocv <= ocv_mv[0] || vbat <= 3300))) {
 				last_soc = soc;
 				last_jiffies = jiffies;
-			} else if (time_after(jiffies, last_jiffies + 15 * HZ)) {
-				if (soc > last_soc)
-					last_soc++;
-				else if (soc < last_soc)
-					last_soc--;
-				last_jiffies = jiffies;
+			} else {
+				if (soc < last_soc && soc <= 10)
+					step_jiffies = 3 * HZ;
+				if (time_after(jiffies, last_jiffies + step_jiffies)) {
+					if (soc > last_soc)
+						last_soc++;
+					else if (soc < last_soc)
+						last_soc--;
+					last_jiffies = jiffies;
+				}
 			}
 			val->intval = last_soc;
 		} else {
@@ -1245,7 +1266,7 @@ static int bs_psy_get_property(struct power_supply *psy,
 			if(!bm->gm2->bat_plug_out)
 				qmax += bm_update_psy_property(bm->gm2, QMAX);
 
-		val->intval = bs_data->bat_capacity * qmax;
+		val->intval = max(bs_data->bat_capacity, 0) * qmax;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 
