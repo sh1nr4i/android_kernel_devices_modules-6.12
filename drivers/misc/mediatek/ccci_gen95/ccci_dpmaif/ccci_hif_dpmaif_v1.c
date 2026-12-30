@@ -3685,6 +3685,23 @@ static int dpmaif_rxq_init(struct dpmaif_rx_queue *queue)
 
 	queue->rx_thread = kthread_run(dpmaif_net_rx_push_thread,
 				queue, "dpmaif_rx_push");
+	if (!IS_ERR(queue->rx_thread)) {
+		/*
+		 * Keep dpmaif_rx_push on CFS (SCHED_NORMAL) with modest
+		 * priority boost and steer to Little cores 1..5 to avoid
+		 * IRQ-heavy CPU0 and Big cores 6..7.
+		 */
+		set_user_nice(queue->rx_thread, -5);
+		if (nr_cpu_ids >= 8) {
+			struct cpumask tmask;
+			int c;
+
+			cpumask_clear(&tmask);
+			for (c = 1; c < 6; c++)
+				cpumask_set_cpu(c, &tmask);
+			set_cpus_allowed_ptr(queue->rx_thread, &tmask);
+		}
+	}
 	spin_lock_init(&queue->rx_lock);
 
 	return 0;
@@ -3871,6 +3888,15 @@ static int dpmaif_late_init(unsigned char hif_id)
 		CCCI_ERROR_LOG(dpmaif_ctrl->md_id, TAG,
 			"irq_set_irq_wake dpmaif irq(%d) error %d\n",
 			dpmaif_ctrl->dpmaif_irq_id, ret);
+
+	if (nr_cpu_ids >= 8 && cpu_online(1)) {
+		int aff_ret = irq_set_affinity(dpmaif_ctrl->dpmaif_irq_id,
+					       cpumask_of(1));
+
+		CCCI_NORMAL_LOG(dpmaif_ctrl->md_id, TAG,
+			"[%s] lynera: DPMAIF_AP irq=%d affinity->cpu1 ret=%d\n",
+			__func__, dpmaif_ctrl->dpmaif_irq_id, aff_ret);
+	}
 
 	atomic_set(&dpmaif_ctrl->dpmaif_irq_enabled, 1); /* init */
 	dpmaif_disable_irq(dpmaif_ctrl);
