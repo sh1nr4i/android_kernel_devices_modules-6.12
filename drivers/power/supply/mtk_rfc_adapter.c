@@ -1173,13 +1173,17 @@ static int rfc_suspend(struct device *dev)
 		mutex_unlock(&rfc->lock);
 		return -EBUSY;
 	}
-	__pm_stay_awake(rfc->ws);
+	/*
+	 * Do not toggle rfc->ws inside the suspend callback: activating a
+	 * wakeup source here increments combined_event_count and causes
+	 * pm_wakeup_pending() to abort every suspend attempt with
+	 * "Abort: Last active Wakeup Source: rfc_adapter".
+	 */
 	if (rfc->authenticated && !rfc_connected(rfc))
 		rfc_reset(rfc);
 	ret = rfc_release(rfc);
 	if (!ret)
 		rfc->suspended = true;
-	__pm_relax(rfc->ws);
 	mutex_unlock(&rfc->lock);
 	return ret;
 }
