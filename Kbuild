@@ -2024,4 +2024,15 @@ gz_main_mod-y := \
 	drivers/misc/mediatek/geniezone/mtee_ut/gz_vreg_ut.o
 $(foreach f,$(gz_main_mod-y),$(eval CFLAGS_$(f) := $(GZ_CFLAGS)))
 
+obj-m += mtk_dcm.o
+mtk_dcm-y := drivers/misc/mediatek/dcm/mtk_dcm.o
+CFLAGS_drivers/misc/mediatek/dcm/mtk_dcm.o := -I$(DM)/drivers/misc/mediatek/dcm/include
+
+obj-m += mt6789_dcm.o
+mt6789_dcm-y := \
+	drivers/misc/mediatek/dcm/mt6789_dcm_internal.o \
+	drivers/misc/mediatek/dcm/mt6789_dcm_autogen.o
+CFLAGS_drivers/misc/mediatek/dcm/mt6789_dcm_internal.o := -I$(DM)/drivers/misc/mediatek/dcm/include
+CFLAGS_drivers/misc/mediatek/dcm/mt6789_dcm_autogen.o := -I$(DM)/drivers/misc/mediatek/dcm/include
+
 
