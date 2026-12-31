@@ -1217,6 +1217,26 @@ static void mtk_chg_retrigger_rfc(struct mtk_charger *info)
 	charger_dev_soft_reset(info->dvchg1_dev);
 }
 
+static int mtk_chg_parse_profile_str(const char *buf, int *watts_out)
+{
+	int watts = 0;
+
+	if (sysfs_streq(buf, "low") || sysfs_streq(buf, "slow"))
+		watts = 8;
+	else if (sysfs_streq(buf, "normal") || sysfs_streq(buf, "default"))
+		watts = 15;
+	else if (sysfs_streq(buf, "fast"))
+		watts = 33;
+	else if (sysfs_streq(buf, "super-fast") || sysfs_streq(buf, "superfast") ||
+		 sysfs_streq(buf, "super"))
+		watts = 68;
+	else if (kstrtoint(buf, 0, &watts))
+		return -EINVAL;
+
+	*watts_out = watts;
+	return 0;
+}
+
 static void mtk_chg_apply_watt_limit(struct mtk_charger *info, int watts,
 				     bool wakeup)
 {
@@ -1250,7 +1270,7 @@ static void mtk_chg_apply_watt_limit(struct mtk_charger *info, int watts,
 	chr_err("%s: watt_limit=%dW hv=%d icl=%dmA cp_fcc=%dmA\n",
 		__func__, info->charge_watt_limit, info->enable_hv_charging,
 		info->mmi.force_pmic_icl_ma, info->mmi.force_cp_fcc_ma);
-	if (wakeup && prev <= 15 && watts >= 68 && !info->cmd_discharging)
+	if (wakeup && prev <= 15 && watts > 15 && !info->cmd_discharging)
 		mtk_chg_retrigger_rfc(info);
 	if (wakeup)
 		_wake_up_charger(info);
@@ -1321,10 +1341,12 @@ static ssize_t charge_profile_show(struct device *dev,
 
 	if (pinfo->charge_watt_limit <= 8)
 		return snprintf(buf, PAGE_SIZE, "low\n");
-	if (pinfo->charge_watt_limit <= 15)
-		return snprintf(buf, PAGE_SIZE, "default\n");
+	if (pinfo->charge_watt_limit == 15)
+		return snprintf(buf, PAGE_SIZE, "normal\n");
+	if (pinfo->charge_watt_limit == 33)
+		return snprintf(buf, PAGE_SIZE, "fast\n");
 	if (pinfo->charge_watt_limit >= 68)
-		return snprintf(buf, PAGE_SIZE, "super\n");
+		return snprintf(buf, PAGE_SIZE, "super-fast\n");
 	return snprintf(buf, PAGE_SIZE, "%dW\n", pinfo->charge_watt_limit);
 }
 
@@ -1335,15 +1357,7 @@ static ssize_t charge_profile_store(struct device *dev,
 	struct mtk_charger *pinfo = dev->driver_data;
 	int watts = 0;
 
-	if (!pinfo)
-		return -EINVAL;
-	if (sysfs_streq(buf, "low") || sysfs_streq(buf, "slow"))
-		watts = 8;
-	else if (sysfs_streq(buf, "default") || sysfs_streq(buf, "normal"))
-		watts = 15;
-	else if (sysfs_streq(buf, "super") || sysfs_streq(buf, "fast"))
-		watts = 68;
-	else if (kstrtoint(buf, 0, &watts))
+	if (!pinfo || mtk_chg_parse_profile_str(buf, &watts))
 		return -EINVAL;
 	mtk_chg_apply_watt_limit(pinfo, watts, true);
 	return size;
@@ -1486,6 +1500,7 @@ static ssize_t charge_limit_write(struct file *file, const char *buffer,
 {
 	struct mtk_charger *info = pde_data(file_inode(file));
 	char desc[32] = {0};
+	char *arg;
 	int len, val = 0;
 
 	if (!info || count == 0)
@@ -1493,7 +1508,18 @@ static ssize_t charge_limit_write(struct file *file, const char *buffer,
 	len = min_t(size_t, count, sizeof(desc) - 1);
 	if (copy_from_user(desc, buffer, len))
 		return -EFAULT;
-	if (kstrtoint(strim(desc), 0, &val))
+	arg = strim(desc);
+
+	if (sysfs_streq(arg, "bypass") || sysfs_streq(arg, "off")) {
+		mtk_chg_set_bypass(info, true);
+		return count;
+	}
+	if (sysfs_streq(arg, "on")) {
+		chg_bypass_energy_active = false;
+		mtk_chg_set_bypass(info, false);
+		return count;
+	}
+	if (mtk_chg_parse_profile_str(arg, &val))
 		return -EINVAL;
 
 	if (val == 99) {
@@ -1555,6 +1581,8 @@ static ssize_t tran_limit_current_write(struct file *file, const char *buffer,
 		mtk_chg_apply_watt_limit(info, 8, true);
 	else if (val <= 3000)
 		mtk_chg_apply_watt_limit(info, 15, true);
+	else if (val <= 4500)
+		mtk_chg_apply_watt_limit(info, 33, true);
 	else
 		mtk_chg_apply_watt_limit(info, 68, true);
 	return count;

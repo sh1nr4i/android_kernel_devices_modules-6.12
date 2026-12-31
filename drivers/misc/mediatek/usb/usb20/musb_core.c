@@ -4242,11 +4242,29 @@ void musb_platform_reset(struct musb *musb)
 }
 EXPORT_SYMBOL(musb_platform_reset);
 
+static atomic_t mtk_usb_host_configured = ATOMIC_INIT(0);
+
 void musb_sync_with_bat(struct musb *musb, int usb_state)
 {
 	DBG(1, "BATTERY_SetUSBState, state=%d\n", usb_state);
+	if (usb_state == USB_CONFIGURED)
+		atomic_set(&mtk_usb_host_configured, 1);
+	else if (usb_state == USB_UNCONFIGURED)
+		atomic_set(&mtk_usb_host_configured, 0);
 }
 EXPORT_SYMBOL(musb_sync_with_bat);
+
+bool mtk_musb_is_host_configured(void)
+{
+	if (atomic_read(&mtk_usb_host_configured))
+		return true;
+	if (mtk_musb &&
+	    (mtk_musb->g.state == USB_STATE_ADDRESS ||
+	     mtk_musb->g.state == USB_STATE_CONFIGURED))
+		return true;
+	return false;
+}
+EXPORT_SYMBOL_GPL(mtk_musb_is_host_configured);
 
 /*-------------------------------------------------------------------------*/
 static irqreturn_t generic_interrupt(int irq, void *__hci)

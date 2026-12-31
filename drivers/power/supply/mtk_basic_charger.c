@@ -406,7 +406,7 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 		    info->charge_watt_limit <= 15) {
 			/* Allow 15W mode to reach 3A (5V*3A) instead of DT 2A cap. */
 			pdata->input_current_limit = forced_ua;
-			if (info->charge_watt_limit <= 8)
+			if (info->charge_watt_limit <= 10)
 				pdata->charging_current_limit =
 					min(pdata->charging_current_limit,
 					    forced_ua);
@@ -554,6 +554,13 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 	}
 	info->setting.input_current_limit_dvchg1 =
 		pdata_dvchg->thermal_input_current_limit;
+	if (info->mmi.force_cp_fcc_ma > 0) {
+		int forced_cp_ua = info->mmi.force_cp_fcc_ma * 1000;
+
+		if (info->setting.input_current_limit_dvchg1 < 0 ||
+		    info->setting.input_current_limit_dvchg1 > forced_cp_ua)
+			info->setting.input_current_limit_dvchg1 = forced_cp_ua;
+	}
 
 done:
 
