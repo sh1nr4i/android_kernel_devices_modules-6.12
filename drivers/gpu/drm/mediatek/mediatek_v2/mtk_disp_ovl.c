@@ -2731,6 +2731,13 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	if (fmt == DRM_FORMAT_RGB332) {
 		pending->enable = false;
 		DDPINFO("%s: DRM_FORMAT_RGB332 not support, so skip it\n", __func__);
+	} else if (fmt == DRM_FORMAT_NV12 || fmt == DRM_FORMAT_NV21 ||
+		   fmt == DRM_FORMAT_P010 || fmt == DRM_FORMAT_YVYU ||
+		   fmt == DRM_FORMAT_VYUY) {
+		/* ovl_fmt_convert() lacks these and falls back to RGB565 */
+		pending->enable = false;
+		DDPPR_ERR("%s: unsupported OVL YUV fmt 0x%x, skipping\n",
+			  __func__, fmt);
 	}
 	if (ovl->ovl_dis == true && pending->enable == true) {
 		if ((priv->data->mmsys_id == MMSYS_MT6985 ||

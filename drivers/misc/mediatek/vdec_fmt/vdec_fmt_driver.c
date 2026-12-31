@@ -567,7 +567,7 @@ static int fmt_gce_cmd_flush(unsigned long arg)
 	unsigned int identifier = 0;
 	struct mtk_vdec_fmt *fmt = fmt_mtkdev;
 	int lock = -1;
-	struct dmabuf_info iinfo, oinfo;
+	struct dmabuf_info iinfo = { 0 }, oinfo = { 0 };
 	struct dmabufmap map[FMT_FD_RESERVE];
 
 	fmt_debug(1, "+");
@@ -1131,7 +1131,7 @@ static int vdec_fmt_probe(struct platform_device *pdev)
 	struct resource *res;
 	struct device *dev;
 	int ret = 0;
-	int i, rdma_swwa;
+	int i, rdma_swwa = 0;
 	u32 port_id;
 
 	fmt_debug(0, "initialization");

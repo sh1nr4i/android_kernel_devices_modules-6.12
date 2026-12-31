@@ -166,6 +166,21 @@ static void filter_by_yuv_layers(struct drm_device *dev, struct drm_mtk_layering
 				continue;
 			}
 
+			/* MT6789 OVL has no Y2R / ovl_fmt_convert support for these YUV formats */
+			if (priv->data->mmsys_id == MMSYS_MT6789 &&
+			    !mtk_has_layer_cap(info, MTK_MDP_RSZ_LAYER |
+						     MTK_MDP_HDR_LAYER |
+						     MTK_MDP_ROT_LAYER |
+						     DISP_MML_CAPS_MASK) &&
+			    (info->src_fmt == DRM_FORMAT_NV12 ||
+			     info->src_fmt == DRM_FORMAT_NV21 ||
+			     info->src_fmt == DRM_FORMAT_P010 ||
+			     info->src_fmt == DRM_FORMAT_YVYU ||
+			     info->src_fmt == DRM_FORMAT_VYUY)) {
+				mtk_rollback_layer_to_GPU(disp_info, disp_idx, i);
+				continue;
+			}
+
 			if (mtk_is_yuv(info->src_fmt)) {
 				if (info->secure == 1 &&
 				    yuv_layer_ovl < 0) {
