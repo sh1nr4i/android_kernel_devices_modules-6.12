@@ -364,7 +364,7 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 
 	if (of_property_read_u32(np, "jeita_temp_below_t0_cv", &val) >= 0)
 		info->data.jeita_temp_below_t0_cv = val;
-	if (of_property_read_u32(np, "jeita-temp-below-t0-cv", &val) >= 0)
+	else if (of_property_read_u32(np, "jeita-temp-below-t0-cv", &val) >= 0)
 		info->data.jeita_temp_below_t0_cv = val;
 	else {
 		chr_err("use default JEITA_TEMP_BELOW_T0_CV:%d\n",
@@ -552,7 +552,7 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 
 	if (of_property_read_u32(np, "ac_charger_current", &val) >= 0)
 		info->data.ac_charger_current = val;
-	if (of_property_read_u32(np, "ac-charger-current", &val) >= 0)
+	else if (of_property_read_u32(np, "ac-charger-current", &val) >= 0)
 		info->data.ac_charger_current = val;
 	else {
 		chr_err("use default AC_CHARGER_CURRENT:%d\n",
@@ -1208,6 +1208,82 @@ static ssize_t Charging_mode_show(struct device *dev,
 
 static DEVICE_ATTR_RO(Charging_mode);
 
+static bool mtk_is_charger_on(struct mtk_charger *info);
+
+static void mtk_chg_retrigger_rfc(struct mtk_charger *info)
+{
+	struct chg_alg_device *alg;
+
+	if (!info || !info->dvchg1_dev || !mtk_is_charger_on(info))
+		return;
+	if (info->chr_type != POWER_SUPPLY_TYPE_USB_DCP)
+		return;
+	alg = get_chg_alg_by_name("pe5");
+	if (alg && chg_alg_is_algo_running(alg) > 0)
+		return;
+	chr_err("%s: resetting RFC DPDM before PE5 re-auth\n", __func__);
+	charger_dev_soft_reset(info->dvchg1_dev);
+}
+
+static int mtk_chg_parse_profile_str(const char *buf, int *watts_out)
+{
+	int watts = 0;
+
+	if (sysfs_streq(buf, "low") || sysfs_streq(buf, "slow"))
+		watts = 8;
+	else if (sysfs_streq(buf, "normal") || sysfs_streq(buf, "default"))
+		watts = 15;
+	else if (sysfs_streq(buf, "fast"))
+		watts = 33;
+	else if (sysfs_streq(buf, "super-fast") || sysfs_streq(buf, "superfast") ||
+		 sysfs_streq(buf, "super"))
+		watts = 68;
+	else if (kstrtoint(buf, 0, &watts))
+		return -EINVAL;
+
+	*watts_out = watts;
+	return 0;
+}
+
+static void mtk_chg_apply_watt_limit(struct mtk_charger *info, int watts,
+				     bool wakeup)
+{
+	int prev, i;
+
+	if (!info)
+		return;
+	prev = info->charge_watt_limit;
+	if (watts == 0)
+		watts = 68;
+	if (watts < 5)
+		watts = 5;
+	if (watts > 68)
+		watts = 68;
+
+	info->charge_watt_limit = watts;
+	if (watts <= 15) {
+		info->enable_hv_charging = false;
+		info->mmi.force_pmic_icl_ma = min(3000, watts * 200);
+		info->mmi.force_cp_fcc_ma = (watts < 15) ? info->mmi.force_pmic_icl_ma : 0;
+	} else {
+		info->enable_hv_charging = true;
+		info->mmi.force_pmic_icl_ma = 0;
+		info->mmi.force_cp_fcc_ma = (watts >= 68) ? 0 : min(6150, watts * 1000 / 11);
+		info->sc.disable_charger = false;
+		if (info->battery_temp < 44) {
+			for (i = 0; i < CHGS_SETTING_MAX; i++)
+				info->chg_data[i].thermal_charging_current_limit = -1;
+		}
+	}
+	chr_err("%s: watt_limit=%dW hv=%d icl=%dmA cp_fcc=%dmA\n",
+		__func__, info->charge_watt_limit, info->enable_hv_charging,
+		info->mmi.force_pmic_icl_ma, info->mmi.force_cp_fcc_ma);
+	if (wakeup && prev <= 15 && watts > 15 && !info->cmd_discharging)
+		mtk_chg_retrigger_rfc(info);
+	if (wakeup)
+		_wake_up_charger(info);
+}
+
 static ssize_t High_voltage_chg_enable_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
@@ -1217,7 +1293,316 @@ static ssize_t High_voltage_chg_enable_show(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "%d\n", pinfo->enable_hv_charging);
 }
 
-static DEVICE_ATTR_RO(High_voltage_chg_enable);
+static ssize_t High_voltage_chg_enable_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	int val = 0;
+
+	if (!pinfo || kstrtoint(buf, 0, &val))
+		return -EINVAL;
+	if (val)
+		mtk_chg_apply_watt_limit(pinfo, 68, true);
+	else
+		mtk_chg_apply_watt_limit(pinfo, 15, true);
+	return size;
+}
+
+static struct device_attribute dev_attr_High_voltage_chg_enable = {
+	.attr = { .name = "High_voltage_chg_enable", .mode = 0666 },
+	.show = High_voltage_chg_enable_show,
+	.store = High_voltage_chg_enable_store,
+};
+
+static ssize_t charge_watt_limit_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", pinfo->charge_watt_limit);
+}
+
+static ssize_t charge_watt_limit_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	int watts = 0;
+
+	if (!pinfo || kstrtoint(buf, 0, &watts))
+		return -EINVAL;
+	mtk_chg_apply_watt_limit(pinfo, watts, true);
+	return size;
+}
+
+static struct device_attribute dev_attr_charge_watt_limit = {
+	.attr = { .name = "charge_watt_limit", .mode = 0666 },
+	.show = charge_watt_limit_show,
+	.store = charge_watt_limit_store,
+};
+
+static ssize_t charge_profile_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+
+	if (pinfo->charge_watt_limit <= 8)
+		return snprintf(buf, PAGE_SIZE, "low\n");
+	if (pinfo->charge_watt_limit == 15)
+		return snprintf(buf, PAGE_SIZE, "normal\n");
+	if (pinfo->charge_watt_limit == 33)
+		return snprintf(buf, PAGE_SIZE, "fast\n");
+	if (pinfo->charge_watt_limit >= 68)
+		return snprintf(buf, PAGE_SIZE, "super-fast\n");
+	return snprintf(buf, PAGE_SIZE, "%dW\n", pinfo->charge_watt_limit);
+}
+
+static ssize_t charge_profile_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	int watts = 0;
+
+	if (!pinfo || mtk_chg_parse_profile_str(buf, &watts))
+		return -EINVAL;
+	mtk_chg_apply_watt_limit(pinfo, watts, true);
+	return size;
+}
+
+static struct device_attribute dev_attr_charge_profile = {
+	.attr = { .name = "charge_profile", .mode = 0666 },
+	.show = charge_profile_show,
+	.store = charge_profile_store,
+};
+
+static int chg_bypass_energy = 100;
+static bool chg_bypass_energy_active;
+
+static void mtk_chg_set_bypass(struct mtk_charger *info, bool en)
+{
+	bool prev;
+	int i;
+
+	if (!info)
+		return;
+	prev = info->cmd_discharging;
+	info->cmd_discharging = en;
+	if (en) {
+		for (i = 0; i < MAX_ALG_NO; i++) {
+			if (info->alg[i])
+				chg_alg_stop_algo(info->alg[i]);
+		}
+		if (info->chg1_dev)
+			charger_dev_enable(info->chg1_dev, false);
+	} else if (prev && info->charge_watt_limit > 15) {
+		mtk_chg_retrigger_rfc(info);
+	}
+	chr_err("%s: bypass=%d (watt_limit=%dW)\n",
+		__func__, en ? 1 : 0, info->charge_watt_limit);
+	_wake_up_charger(info);
+}
+
+static ssize_t bypass_charger_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", pinfo->cmd_discharging ? 1 : 0);
+}
+
+static ssize_t bypass_charger_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	int val = 0;
+
+	if (!pinfo || kstrtoint(buf, 0, &val))
+		return -EINVAL;
+	mtk_chg_set_bypass(pinfo, !!val);
+	return size;
+}
+
+static struct device_attribute dev_attr_bypass_charger = {
+	.attr = { .name = "bypass_charger", .mode = 0666 },
+	.show = bypass_charger_show,
+	.store = bypass_charger_store,
+};
+
+static ssize_t tran_aichg_disable_charger_show(struct device *dev,
+					       struct device_attribute *attr,
+					       char *buf)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", pinfo->cmd_discharging ? 1 : 0);
+}
+
+static ssize_t tran_aichg_disable_charger_store(struct device *dev,
+						struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	int val = 0;
+
+	if (!pinfo || kstrtoint(buf, 0, &val))
+		return -EINVAL;
+	mtk_chg_set_bypass(pinfo, !!val);
+	return size;
+}
+
+static struct device_attribute dev_attr_tran_aichg_disable_charger = {
+	.attr = { .name = "tran_aichg_disable_charger", .mode = 0666 },
+	.show = tran_aichg_disable_charger_show,
+	.store = tran_aichg_disable_charger_store,
+};
+
+static ssize_t bypass_energy_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%d\n", chg_bypass_energy);
+}
+
+static ssize_t bypass_energy_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	int val = 0;
+
+	if (!pinfo || kstrtoint(buf, 0, &val) || val < 1 || val > 100)
+		return -EINVAL;
+	chg_bypass_energy = val;
+	if (val >= 100)
+		chg_bypass_energy_active = false;
+	_wake_up_charger(pinfo);
+	return size;
+}
+
+static struct device_attribute dev_attr_bypass_energy = {
+	.attr = { .name = "bypass_energy", .mode = 0666 },
+	.show = bypass_energy_show,
+	.store = bypass_energy_store,
+};
+
+static int charge_limit_show(struct seq_file *m, void *data)
+{
+	struct mtk_charger *info = m->private;
+
+	if (info->cmd_discharging)
+		seq_puts(m, "99\n");
+	else
+		seq_printf(m, "%d\n", info->charge_watt_limit);
+	return 0;
+}
+
+static int charge_limit_open(struct inode *node, struct file *file)
+{
+	return single_open(file, charge_limit_show, pde_data(node));
+}
+
+static ssize_t charge_limit_write(struct file *file, const char *buffer,
+				   size_t count, loff_t *data)
+{
+	struct mtk_charger *info = pde_data(file_inode(file));
+	char desc[32] = {0};
+	char *arg;
+	int len, val = 0;
+
+	if (!info || count == 0)
+		return -EINVAL;
+	len = min_t(size_t, count, sizeof(desc) - 1);
+	if (copy_from_user(desc, buffer, len))
+		return -EFAULT;
+	arg = strim(desc);
+
+	if (sysfs_streq(arg, "bypass") || sysfs_streq(arg, "off")) {
+		mtk_chg_set_bypass(info, true);
+		return count;
+	}
+	if (sysfs_streq(arg, "on")) {
+		chg_bypass_energy_active = false;
+		mtk_chg_set_bypass(info, false);
+		return count;
+	}
+	if (mtk_chg_parse_profile_str(arg, &val))
+		return -EINVAL;
+
+	if (val == 99) {
+		mtk_chg_set_bypass(info, true);
+		return count;
+	}
+	chg_bypass_energy_active = false;
+	mtk_chg_set_bypass(info, false);
+	if (val == 1000000)
+		mtk_chg_apply_watt_limit(info, 8, true);
+	else if (val == 2000000)
+		mtk_chg_apply_watt_limit(info, 15, true);
+	else if (val >= 3000000 || val == 0)
+		mtk_chg_apply_watt_limit(info, 68, true);
+	else
+		mtk_chg_apply_watt_limit(info, val, true);
+	return count;
+}
+
+static const struct proc_ops charge_limit_fops = {
+	.proc_open = charge_limit_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+	.proc_write = charge_limit_write,
+};
+
+static int tran_limit_current_show(struct seq_file *m, void *data)
+{
+	struct mtk_charger *info = m->private;
+
+	seq_printf(m, "%d\n", info->mmi.force_pmic_icl_ma);
+	return 0;
+}
+
+static int tran_limit_current_open(struct inode *node, struct file *file)
+{
+	return single_open(file, tran_limit_current_show, pde_data(node));
+}
+
+static ssize_t tran_limit_current_write(struct file *file, const char *buffer,
+					size_t count, loff_t *data)
+{
+	struct mtk_charger *info = pde_data(file_inode(file));
+	char desc[32] = {0};
+	int len, val = 0;
+
+	if (!info || count == 0)
+		return -EINVAL;
+	len = min_t(size_t, count, sizeof(desc) - 1);
+	if (copy_from_user(desc, buffer, len))
+		return -EFAULT;
+	if (kstrtoint(strim(desc), 0, &val))
+		return -EINVAL;
+
+	if (val == 0)
+		mtk_chg_apply_watt_limit(info, 68, true);
+	else if (val <= 1600)
+		mtk_chg_apply_watt_limit(info, 8, true);
+	else if (val <= 3000)
+		mtk_chg_apply_watt_limit(info, 15, true);
+	else if (val <= 4500)
+		mtk_chg_apply_watt_limit(info, 33, true);
+	else
+		mtk_chg_apply_watt_limit(info, 68, true);
+	return count;
+}
+
+static const struct proc_ops tran_limit_current_fops = {
+	.proc_open = tran_limit_current_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+	.proc_write = tran_limit_current_write,
+};
 
 static ssize_t Rust_detect_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
@@ -2772,6 +3157,16 @@ static void charger_check_status(struct mtk_charger *info)
 
 	if (info->cmd_discharging)
 		charging = false;
+	if (chg_bypass_energy < 100) {
+		if (uisoc >= chg_bypass_energy)
+			chg_bypass_energy_active = true;
+		else if (uisoc <= chg_bypass_energy - 2)
+			chg_bypass_energy_active = false;
+		if (chg_bypass_energy_active)
+			charging = false;
+	} else {
+		chg_bypass_energy_active = false;
+	}
 	if (info->safety_timeout)
 		charging = false;
 	if (info->vbusov_stat)
@@ -2859,11 +3254,45 @@ stop_charging:
 }
 
 static int  mtk_charger_tcmd_set_usb_current(void *input, int  val);
+int notify_adapter_event(struct notifier_block *notifier,
+			 unsigned long evt, void *val);
+
+static void mtk_charger_bind_adapters(struct mtk_charger *info, bool log_missing)
+{
+	int i;
+
+	for (i = 0; i < MAX_TA_IDX; i++) {
+		struct adapter_device *adev;
+
+		if (info->adapter_dev[i])
+			continue;
+		adev = get_adapter_by_name(adapter_type_names[i]);
+		if (!adev) {
+			if (log_missing)
+				chr_err("%s: No %s found\n", __func__,
+					adapter_type_names[i]);
+			continue;
+		}
+		info->ta_nb[i].nb.notifier_call = notify_adapter_event;
+		info->ta_nb[i].info = info;
+		register_adapter_device_notifier(adev, &(info->ta_nb[i].nb));
+		mutex_lock(&info->ta_lock);
+		info->adapter_dev[i] = adev;
+		mutex_unlock(&info->ta_lock);
+		if (!log_missing)
+			chr_err("%s: late-bound %s\n", __func__,
+				adapter_type_names[i]);
+	}
+}
+
 static bool charger_init_algo(struct mtk_charger *info)
 {
 	struct chg_alg_device *alg;
 	int idx = 0;
 	int ret = 0;
+
+	if (!info->adapter_dev[PD])
+		mtk_charger_bind_adapters(info, false);
 
 	info->chg1_dev = get_charger_by_name("primary_chg");
 	if (info->chg1_dev)
@@ -3215,6 +3644,8 @@ static int mtk_charger_plug_out(struct mtk_charger *info)
 	info->mmi.charger_watt = 0;
 	info->mmi.force_pmic_icl_ma = 0;
 	info->mmi.force_cp_fcc_ma = 0;
+	if (info->charge_watt_limit > 0)
+		mtk_chg_apply_watt_limit(info, info->charge_watt_limit, false);
 	power_supply_changed(info->psy1);
 	return 0;
 }
@@ -5897,6 +6328,26 @@ static int mtk_charger_setup_files(struct platform_device *pdev)
 	if (ret)
 		goto _out;
 
+	ret = device_create_file(&(pdev->dev), &dev_attr_charge_watt_limit);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&(pdev->dev), &dev_attr_charge_profile);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&(pdev->dev), &dev_attr_bypass_charger);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&(pdev->dev), &dev_attr_tran_aichg_disable_charger);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&(pdev->dev), &dev_attr_bypass_energy);
+	if (ret)
+		goto _out;
+
 	ret = device_create_file(&(pdev->dev), &dev_attr_Rust_detect);
 	if (ret)
 		goto _out;
@@ -6005,6 +6456,16 @@ static int mtk_charger_setup_files(struct platform_device *pdev)
 	if (!entry) {
 		ret = -ENODEV;
 		goto fail_procfs;
+	}
+
+	proc_create_data("charge_limit", 0666, NULL,
+			 &charge_limit_fops, info);
+	{
+		struct proc_dir_entry *tran_dir = proc_mkdir("tran_chg_limit_current", NULL);
+
+		if (tran_dir)
+			proc_create_data("limit_current", 0666, tran_dir,
+					 &tran_limit_current_fops, info);
 	}
 
 	return 0;
@@ -6381,10 +6842,7 @@ static int psy_charger_set_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
-		if (val->intval > 0)
-			info->enable_hv_charging = true;
-		else
-			info->enable_hv_charging = false;
+		mtk_chg_apply_watt_limit(info, val->intval > 0 ? 68 : 15, false);
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 		info->chg_data[idx].thermal_charging_current_limit =
@@ -6913,7 +7371,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 		info->chg_data[i].moto_chg_tcmd_ibat = -1;
 		info->chg_data[i].cp_ichg_limit= -1;
 	}
-	info->enable_hv_charging = true;
+	mtk_chg_apply_watt_limit(info, 68, false);
 
 	info->psy_desc1.name = "mtk-master-charger";
 	info->psy_desc1.type = POWER_SUPPLY_TYPE_UNKNOWN;
@@ -6934,12 +7392,16 @@ static int mtk_charger_probe(struct platform_device *pdev)
 
 
 	info->chg_psy = power_supply_get_by_name("primary_chg");
+	if (IS_ERR_OR_NULL(info->chg_psy))
+		info->chg_psy = power_supply_get_by_name("charger");
 
 	if (IS_ERR_OR_NULL(info->chg_psy))
 		chr_err("%s: devm power fail to get chg_psy\n", __func__);
 
 #if !IS_ENABLED(CONFIG_MTK_PLAT_POWER_6893)
 	info->bc12_psy = power_supply_get_by_name("primary_chg");
+	if (IS_ERR_OR_NULL(info->bc12_psy))
+		info->bc12_psy = power_supply_get_by_name("charger");
 	if (IS_ERR_OR_NULL(info->bc12_psy))
 		chr_err("%s: devm power fail to get bc12_psy\n", __func__);
 #endif
@@ -7049,19 +7511,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 
 	info->log_level = CHRLOG_ERROR_LEVEL;
 	mtk_adapter_protocol_init(info);
-
-	for (i = 0;i < MAX_TA_IDX;i++) {
-		info->adapter_dev[i] =
-			get_adapter_by_name(adapter_type_names[i]);
-		if (!info->adapter_dev[i])
-			chr_err("%s: No %s found\n", __func__, adapter_type_names[i]);
-		else {
-			info->ta_nb[i].nb.notifier_call = notify_adapter_event;
-			info->ta_nb[i].info = info;
-			register_adapter_device_notifier(info->adapter_dev[i],
-					&(info->ta_nb[i].nb));
-		}
-	}
+	mtk_charger_bind_adapters(info, true);
 
 	sc_init(&info->sc);
 	info->chg_alg_nb.notifier_call = chg_alg_event;

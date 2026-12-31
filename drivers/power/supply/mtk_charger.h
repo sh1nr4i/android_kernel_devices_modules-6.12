@@ -673,6 +673,7 @@ struct mtk_charger {
 	bool alg_unchangeable;
 	struct notifier_block chg_alg_nb;
 	bool enable_hv_charging;
+	int charge_watt_limit;
 
 	/* water detection */
 	bool water_detected;

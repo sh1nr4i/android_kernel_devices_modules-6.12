@@ -2821,6 +2821,7 @@ void musb_g_disconnect(struct musb *musb)
 	(void)musb_gadget_vbus_draw(&musb->g, 0);
 
 	musb->g.speed = USB_SPEED_UNKNOWN;
+	musb_sync_with_bat(musb, USB_UNCONFIGURED);
 	if (musb->async_callbacks && musb->gadget_driver &&
 			musb->gadget_driver->disconnect) {
 		spin_unlock(&musb->lock);

@@ -2112,6 +2112,57 @@ out:
 	return 0;
 }
 
+static bool pe50_can_try_dual_dvchg(struct pe50_algo_info *info)
+{
+	struct pe50_algo_data *data = info->data;
+	struct pe50_algo_desc *desc = info->desc;
+	struct pe50_ta_auth_data *auth_data = &data->ta_auth_data;
+	int cur_lmt = pe50_get_ita_lmt(info);
+	int dual_ita_lmt = min(desc->ita_level_dual[PE50_RCABLE_NORMAL],
+			       (u32)auth_data->ita_max);
+	int dual_eff = dual_ita_lmt;
+
+	if (!data->is_dvchg_exist[PE50_DVCHG_SLAVE] || data->tried_dual_dvchg)
+		return false;
+	if (cur_lmt <= 0)
+		return false;
+
+	/*
+	 * Compare thermal-derated dual-CP capacity against data->idvchg_cc so
+	 * moderate tbat/tta/tdvchg/tpcb derating (e.g. 500 mA at 38C or
+	 * 1400 mA at ap_ntc 43C) does not block dual-CP against the single-CP
+	 * 3 A ceiling. External/power caps remain hard gates, and thermal
+	 * limits stay enforced after switching.
+	 */
+	mutex_lock(&data->ext_lock);
+	if (data->input_current_limit >= 0)
+		dual_eff = min(dual_eff, data->input_current_limit);
+	mutex_unlock(&data->ext_lock);
+	if (auth_data->pwr_lmt && data->vta_setting > 0) {
+		u32 raw_pwr_lmt = precise_div(auth_data->pdp * 10000 *
+					      (data->pwr_duration_expired ?
+					       PE50_EXPIRED_PWR_RATIO : 100),
+					      data->vta_setting);
+
+		dual_eff = min(dual_eff, (int)raw_pwr_lmt);
+	}
+	if (desc->tta_curlmt[data->tta_level] < 0 ||
+	    desc->tbat_curlmt[data->tbat_level] < 0 ||
+	    desc->tdvchg_curlmt[data->tdvchg_level] < 0 ||
+	    desc->tpcb_curlmt[data->tpcb_level] < 0)
+		return false;
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tta_curlmt[data->tta_level]);
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tbat_curlmt[data->tbat_level]);
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tdvchg_curlmt[data->tdvchg_level]);
+	dual_eff = min(dual_eff,
+		       dual_ita_lmt - desc->tpcb_curlmt[data->tpcb_level]);
+
+	return dual_eff >= max((int)(2 * desc->idvchg_term), cur_lmt + 500);
+}
+
 static int pe50_algo_measure_r_with_ta_cc(struct pe50_algo_info *info)
 {
 	int ret;
@@ -2144,8 +2195,7 @@ static int pe50_algo_measure_r_with_ta_cc(struct pe50_algo_info *info)
 		 data->r_sw, data->r_bat, data->r_cable, data->r_total);
 
 	/* If haven't tried dual dvchg, try it once */
-	if (data->is_dvchg_exist[PE50_DVCHG_SLAVE] && !data->tried_dual_dvchg &&
-	    data->idvchg_cc <= pe50_get_ita_lmt(info)) {
+	if (pe50_can_try_dual_dvchg(info)) {
 		PE50_INFO("try dual dvchg\n");
 		data->tried_dual_dvchg = true;
 		data->idvchg_term = 2 * desc->idvchg_term;
@@ -2511,10 +2561,14 @@ static int pe50_algo_ss_dvchg_with_ta_cv(struct pe50_algo_info *info)
 		goto out;
 	}
 
-	/* Turn on slave dvchg if ita_measure >= idvchg_ss_init */
-	if (data->is_dvchg_exist[PE50_DVCHG_SLAVE] && !data->tried_dual_dvchg &&
-	    data->ita_measure >= desc->idvchg_ss_init &&
-	    data->idvchg_cc <= pe50_get_ita_lmt(info)) {
+	/* Turn on slave dvchg if ita_measure >= idvchg_ss_init, or if
+	 * single-CP thermal derating (e.g. tpcb_curlmt=2250 mA at ap_ntc 44C)
+	 * caps single-CP below idvchg_ss_init while dual-CP still has headroom.
+	 */
+	if ((data->ita_measure >= desc->idvchg_ss_init ||
+	     (data->ita_measure >= desc->idvchg_term &&
+	      pe50_get_ita_lmt(info) < (int)desc->idvchg_ss_init)) &&
+	    pe50_can_try_dual_dvchg(info)) {
 		PE50_INFO("try dual dvchg\n");
 		data->tried_dual_dvchg = true;
 		data->idvchg_term = 2 * desc->idvchg_term;

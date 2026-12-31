@@ -69,6 +69,7 @@ struct mtk_rfc {
 	bool routed;
 	bool sw_to_cp;
 	bool authenticated;
+	bool need_detach_notify;
 	bool charging;
 	bool budget_started;
 	bool power_throttled;
@@ -154,6 +155,7 @@ static int rfc_dcp(struct mtk_rfc *rfc)
 	}
 	if (!val.intval) {
 		rfc_set_diag(rfc, "dcp:offline");
+		dev_info_ratelimited(&rfc->client->dev, "RFC dcp fail: offline\n");
 		return -ENOTCONN;
 	}
 	ret = power_supply_get_property(rfc->psy, POWER_SUPPLY_PROP_TYPE, &val);
@@ -163,6 +165,7 @@ static int rfc_dcp(struct mtk_rfc *rfc)
 	}
 	if (val.intval != POWER_SUPPLY_TYPE_USB_DCP) {
 		rfc_set_diag(rfc, "dcp:type=%d", val.intval);
+		dev_info_ratelimited(&rfc->client->dev, "RFC dcp fail: type=%d\n", val.intval);
 		return -ENOTCONN;
 	}
 	ret = power_supply_get_property(rfc->psy, POWER_SUPPLY_PROP_USB_TYPE, &val);
@@ -824,9 +827,11 @@ static void rfc_detach_work(struct work_struct *work)
 
 	mutex_lock(&rfc->lock);
 	__pm_stay_awake(rfc->ws);
-	if (rfc->session_generation != atomic_read(&rfc->generation) ||
+	if (rfc->need_detach_notify ||
+	    rfc->session_generation != atomic_read(&rfc->generation) ||
 	    (rfc->sw_to_cp && rfc_dcp(rfc))) {
-		notify = rfc->authenticated;
+		notify = rfc->authenticated || rfc->need_detach_notify;
+		rfc->need_detach_notify = false;
 		rfc_release(rfc);
 	}
 	__pm_relax(rfc->ws);
@@ -868,9 +873,29 @@ static int rfc_tcp_notify(struct notifier_block *nb, unsigned long event, void *
 
 	switch (event) {
 	case TCP_NOTIFY_TYPEC_STATE:
-		if (notify->typec_state.new_state == TYPEC_UNATTACHED)
+		if (notify->typec_state.new_state == TYPEC_UNATTACHED) {
 			atomic_inc(&rfc->cable_generation);
-		rfc_invalidate(rfc);
+			atomic_inc(&rfc->generation);
+			/*
+			 * Release HL7138 DPDM and usb_switch mux immediately on
+			 * unplug (when lock is uncontended) so a quick replug
+			 * cannot run RT9471 BC1.2 while D+/D- are still routed
+			 * to the charge pump.
+			 */
+			if (mutex_trylock(&rfc->lock)) {
+				__pm_stay_awake(rfc->ws);
+				if (rfc->sw_to_cp || rfc->routed) {
+					if (rfc->authenticated)
+						rfc->need_detach_notify = true;
+					rfc_release(rfc);
+				}
+				__pm_relax(rfc->ws);
+				mutex_unlock(&rfc->lock);
+			}
+			schedule_work(&rfc->detach_work);
+		} else {
+			rfc_invalidate(rfc);
+		}
 		break;
 	case TCP_NOTIFY_PD_STATE:
 		if (notify->pd_state.connected != PD_CONNECT_NONE &&
