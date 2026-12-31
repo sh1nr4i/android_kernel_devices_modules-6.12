@@ -1876,8 +1876,11 @@ int mtk_pq_ioctl_510(struct file *file, unsigned int cmd, unsigned long arg)
 		crtc = pq_510_get_primary_crtc(dev, &comp, MTK_DISP_CCORR, true, &err);
 		if (!crtc)
 			return err;
-		if (!to_mtk_crtc(crtc)->enabled)
-			return copy_to_user(argp, &irq_val, sizeof(irq_val)) ? -EFAULT : 0;
+		/*
+		 * Do NOT return 0 immediately when CRTC is disabled (screen off):
+		 * PictureQuality::threadLoop() loops on GET_IRQ==0 and pegs pq@2.2
+		 * + logd at ~180% CPU. Block cleanly on ccorr_get_irq_wq instead.
+		 */
 		err = disp_ccorr_wait_irq_510(comp, &irq_val);
 		if (err)
 			return err;
