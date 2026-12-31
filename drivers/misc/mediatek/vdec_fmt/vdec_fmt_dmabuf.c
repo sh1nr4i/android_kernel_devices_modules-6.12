@@ -88,6 +88,8 @@ u64 fmt_translate_fd(u64 fd, u32 offset, struct dmabufmap map[], struct device *
 	}
 
 	*dbuf = fmt_dmabuf_get(fd);
+	if (!*dbuf)
+		return 0;
 
 	ret = fmt_dmabuf_get_iova(*dbuf, &iova, dev, attach, sgt, cache_sync);
 
