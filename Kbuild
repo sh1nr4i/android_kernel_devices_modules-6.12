@@ -862,6 +862,7 @@ snd-soc-mt6366-y := sound/soc/codecs/mt6358.o
 
 obj-m += mt6789-mt6366.o
 mt6789-mt6366-y := sound/soc/mediatek/mt6789/mt6789-mt6366.o
+CFLAGS_sound/soc/mediatek/mt6789/mt6789-mt6366.o += -DCONFIG_DEVICE_MODULES_SND_SOC_MTK_BTCVSD=1
 
 # 14. Batch 6: Flashlight / Sensors / Modem / TrustedMem / SecHeap / BTIF
 ccflags-y += -I$(DM)/drivers/misc/mediatek/flashlight \
