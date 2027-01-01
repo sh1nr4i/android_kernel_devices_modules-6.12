@@ -42,7 +42,7 @@ static int mmi_mux_typec_otg_chan(enum mmi_mux_channel channel, bool on)
 	chg_psy = power_supply_get_by_name("mtk-master-charger");
 	if (chg_psy == NULL || IS_ERR(chg_psy)) {
 		pr_err("%s Couldn't get chg_psy\n", __func__);
-		return PTR_ERR(chg_psy);
+		return IS_ERR(chg_psy) ? PTR_ERR(chg_psy) : -ENODEV;
 	}
 
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
@@ -905,6 +905,7 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	const char *tcpc_name;
 #endif
 	int ret;
+	bool psy_ok;
 
 	extcon = devm_kzalloc(&pdev->dev, sizeof(*extcon), GFP_KERNEL);
 	if (!extcon)
@@ -928,8 +929,12 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	/* usb role switch */
 	extcon->role_sw = usb_role_switch_get(extcon->dev);
 	if (IS_ERR(extcon->role_sw)) {
-		dev_err(dev, "failed to get usb role\n");
-		return PTR_ERR(extcon->role_sw);
+		ret = PTR_ERR(extcon->role_sw);
+		if (ret == -EPROBE_DEFER)
+			dev_info(dev, "usb role switch not ready, deferring\n");
+		else
+			dev_err(dev, "failed to get usb role: %d\n", ret);
+		return ret;
 	}
 
 	/* initial usb role */
@@ -954,6 +959,7 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 
 	/* power psy */
 	ret = mtk_usb_extcon_psy_init(extcon);
+	psy_ok = (ret == 0);
 	if (ret < 0)
 		dev_err(dev, "failed to init psy\n");
 #ifdef MTK_BASE
@@ -966,7 +972,8 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	/* tcpc */
 	ret = mtk_usb_extcon_tcpc_init(extcon);
 	if (ret == -EPROBE_DEFER) {
-		power_supply_unreg_notifier(&extcon->psy_nb);
+		if (psy_ok)
+			power_supply_unreg_notifier(&extcon->psy_nb);
 		destroy_workqueue(extcon->extcon_wq);
 		if (extcon->role_sw)
 			usb_role_switch_put(extcon->role_sw);

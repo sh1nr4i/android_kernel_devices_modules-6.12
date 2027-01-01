@@ -950,14 +950,29 @@ static void disp_ccorr_get_property_value(struct mtk_ddp_comp *comp, struct devi
 
 	ret = of_property_read_u32(node, "ccorr-bit", &primary_data->disp_ccorr_caps.ccorr_bit);
 	if (ret)
+		ret = of_property_read_u32(node, "ccorr_bit",
+					   &primary_data->disp_ccorr_caps.ccorr_bit);
+	if (ret)
 		PQ_ERR("read ccorr_bit failed\n");
 
 	ret = of_property_read_u32(node, "ccorr-num-per-pipe",
 			&primary_data->disp_ccorr_caps.ccorr_number);
 	if (ret)
+		ret = of_property_read_u32(node, "ccorr_num_per_pipe",
+					   &primary_data->disp_ccorr_caps.ccorr_number);
+	if (ret)
 		PQ_ERR("read ccorr_number failed\n");
 
 	ret = of_property_read_u32(node, "ccorr-linear", &(ccorr_data->is_linear));
+	if (ret)
+		ret = of_property_read_u32(node, "ccorr_linear", &(ccorr_data->is_linear));
+	if (ret) {
+		u32 linear_per_pipe = 0;
+
+		ret = of_property_read_u32(node, "ccorr_linear_per_pipe", &linear_per_pipe);
+		if (!ret)
+			ccorr_data->is_linear = !!(linear_per_pipe & BIT(0));
+	}
 	if (ret)
 		PQ_ERR("read ccorr-linear failed\n");
 	DDPINFO("%s(%s):ccorr_bit:%d,ccorr_number:%d, is_linear: %d\n",

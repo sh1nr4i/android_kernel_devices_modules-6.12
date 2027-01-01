@@ -115,7 +115,7 @@ static int mmi_mux_typec_chg_chan(enum mmi_mux_channel channel, bool on)
 	chg_psy = power_supply_get_by_name("mtk-master-charger");
 	if (chg_psy == NULL || IS_ERR(chg_psy)) {
 		pr_err("%s Couldn't get chg_psy\n", __func__);
-		return PTR_ERR(chg_psy);
+		return IS_ERR(chg_psy) ? PTR_ERR(chg_psy) : -ENODEV;
 	}
 
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);

@@ -1423,19 +1423,24 @@ static void disp_gamma_parse_dts(const struct device_node *np,
 	struct mtk_disp_gamma *gamma = comp_to_gamma(comp);
 
 	if (of_property_read_u32(np, "gamma-data-mode",
+		&gamma->primary_data->data_mode) &&
+	    of_property_read_u32(np, "gamma_data_mode",
 		&gamma->primary_data->data_mode)) {
 		PQ_ERR("comp_id: %d, gamma_data_mode = %d\n",
 			comp->id, gamma->primary_data->data_mode);
 		gamma->primary_data->data_mode = HW_8BIT;
 	}
 
-	if (of_property_read_u32(np, "auto-flip", &gamma->auto_flip)) {
+	if (of_property_read_u32(np, "auto-flip", &gamma->auto_flip) &&
+	    of_property_read_u32(np, "auto_flip", &gamma->auto_flip)) {
 		PQ_ERR("comp_id: %d, auto_flip = %d\n",
 			comp->id, gamma->auto_flip);
 		gamma->auto_flip = 0;
 	}
 
 	if (of_property_read_u32(np, "color-protect-lsb",
+		&gamma->primary_data->color_protect.gamma_color_protect_lsb) &&
+	    of_property_read_u32(np, "color_protect_lsb",
 		&gamma->primary_data->color_protect.gamma_color_protect_lsb)) {
 		PQ_ERR("comp_id: %d, color_protect_lsb = %d\n",
 			comp->id, gamma->primary_data->color_protect.gamma_color_protect_lsb);
@@ -1443,6 +1448,8 @@ static void disp_gamma_parse_dts(const struct device_node *np,
 	}
 
 	if (of_property_read_u32(np, "color-protect-red",
+		&color_protect_mode.red_support) &&
+	    of_property_read_u32(np, "color_protect_red",
 		&color_protect_mode.red_support)) {
 		PQ_ERR("comp_id: %d, color_protect_red = %d\n",
 			comp->id, color_protect_mode.red_support);
@@ -1450,6 +1457,8 @@ static void disp_gamma_parse_dts(const struct device_node *np,
 	}
 
 	if (of_property_read_u32(np, "color-protect-green",
+		&color_protect_mode.green_support) &&
+	    of_property_read_u32(np, "color_protect_green",
 		&color_protect_mode.green_support)) {
 		PQ_ERR("comp_id: %d, color_protect_green = %d\n",
 			comp->id, color_protect_mode.green_support);
@@ -1457,6 +1466,8 @@ static void disp_gamma_parse_dts(const struct device_node *np,
 	}
 
 	if (of_property_read_u32(np, "color-protect-blue",
+		&color_protect_mode.blue_support) &&
+	    of_property_read_u32(np, "color_protect_blue",
 		&color_protect_mode.blue_support)) {
 		PQ_ERR("comp_id: %d, color_protect_blue = %d\n",
 			comp->id, color_protect_mode.blue_support);
@@ -1464,6 +1475,8 @@ static void disp_gamma_parse_dts(const struct device_node *np,
 	}
 
 	if (of_property_read_u32(np, "color-protect-black",
+		&color_protect_mode.black_support) &&
+	    of_property_read_u32(np, "color_protect_black",
 		&color_protect_mode.black_support)) {
 		PQ_ERR("comp_id: %d, color_protect_black = %d\n",
 			comp->id, color_protect_mode.black_support);
@@ -1471,6 +1484,8 @@ static void disp_gamma_parse_dts(const struct device_node *np,
 	}
 
 	if (of_property_read_u32(np, "color-protect-white",
+		&color_protect_mode.white_support) &&
+	    of_property_read_u32(np, "color_protect_white",
 		&color_protect_mode.white_support)) {
 		PQ_ERR("comp_id: %d, color_protect_white = %d\n",
 			comp->id, color_protect_mode.white_support);

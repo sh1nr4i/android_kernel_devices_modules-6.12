@@ -2665,21 +2665,22 @@ static int zcv_get(struct mtk_gauge *gauge_dev,
 static int get_charger_zcv(struct mtk_gauge *gauge_dev)
 {
 	struct power_supply *chg_psy;
-	union power_supply_propval val;
+	union power_supply_propval val = {0};
 	int ret = 0;
 
 	chg_psy = power_supply_get_by_name("mtk-master-charger");
 
-	if (chg_psy == NULL) {
+	if (IS_ERR_OR_NULL(chg_psy)) {
 		bm_err(gauge_dev->gm, "[%s] can get charger psy\n", __func__);
 		return -ENODEV;
 	}
 
 	ret = power_supply_get_property(chg_psy,
 		POWER_SUPPLY_PROP_VOLTAGE_BOOT, &val);
+	power_supply_put(chg_psy);
 	bm_err(gauge_dev->gm, "[%s]_hw_ocv_chgin=%d, ret=%d\n", __func__, val.intval, ret);
 
-	return val.intval;
+	return ret < 0 ? ret : val.intval;
 }
 
 static int boot_zcv_get(struct mtk_gauge *gauge_dev,

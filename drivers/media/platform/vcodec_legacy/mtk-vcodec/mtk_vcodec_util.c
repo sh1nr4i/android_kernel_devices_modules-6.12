@@ -655,21 +655,21 @@ int mtk_vcodec_alloc_mem(struct vcodec_mem_obj *mem, struct device *dev,
 		O_RDWR | O_CLOEXEC, DMA_HEAP_VALID_HEAP_FLAGS);
 	if (IS_ERR_OR_NULL(dbuf)) {
 		mtk_v4l2_err("buffer alloc fail\n");
-		return PTR_ERR(dbuf);
+		return IS_ERR(dbuf) ? PTR_ERR(dbuf) : -ENOMEM;
 	}
 
 	*attach = dma_buf_attach(dbuf, dev);
 	if (IS_ERR_OR_NULL(*attach)) {
 		mtk_v4l2_err("attach fail, return\n");
 		dma_heap_buffer_free(dbuf);
-		return PTR_ERR(*attach);
+		return IS_ERR(*attach) ? PTR_ERR(*attach) : -ENOMEM;
 	}
 	*sgt = dma_buf_map_attachment_unlocked(*attach, DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(*sgt)) {
 		mtk_v4l2_err("map failed, detach and return\n");
 		dma_buf_detach(dbuf, *attach);
 		dma_heap_buffer_free(dbuf);
-		return PTR_ERR(*sgt);
+		return IS_ERR(*sgt) ? PTR_ERR(*sgt) : -ENOMEM;
 	}
 	mem->va = (__u64)dbuf;
 	mem->pa = (__u64)sg_dma_address((*sgt)->sgl);

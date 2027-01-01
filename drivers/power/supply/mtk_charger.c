@@ -135,6 +135,7 @@ int chr_get_debug_level(void)
 				ret = CHRLOG_DEBUG_LEVEL;
 			else
 				ret = info->log_level;
+			power_supply_put(psy);
 		}
 	} else
 		ret = info->log_level;
@@ -2063,6 +2064,7 @@ static ssize_t mtk_chg_set_cv_write(struct file *file,
 				POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE, &dynamic_cv);
 			if (ret < 0)
 				chr_err("set gauge cv fail\n");
+			power_supply_put(psy);
 		}
 		return count;
 	}
@@ -2460,13 +2462,16 @@ static ssize_t enable_sc_show(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	chr_err(
 	"[enable smartcharging] : %d\n",
 	info->sc.enable);
 
+	power_supply_put(chg_psy);
 	return snprintf(buf, PAGE_SIZE, "%d\n", info->sc.enable);
 }
 
@@ -2485,14 +2490,18 @@ static ssize_t enable_sc_store(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	if (buf != NULL && size != 0) {
 		chr_err("[enable smartcharging] buf is %s\n", buf);
 		ret = kstrtoul(buf, 10, &val);
-		if (ret == -ERANGE || ret == -EINVAL)
+		if (ret == -ERANGE || ret == -EINVAL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		if (val == 0)
 			info->sc.enable = false;
 		else
@@ -2502,6 +2511,7 @@ static ssize_t enable_sc_store(
 			"[enable smartcharging]enable smartcharging=%d\n",
 			info->sc.enable);
 	}
+	power_supply_put(chg_psy);
 	return size;
 }
 static DEVICE_ATTR_RW(enable_sc);
@@ -2519,14 +2529,21 @@ static ssize_t sc_stime_show(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	chr_err(
 	"[smartcharging stime] : %d\n",
 	info->sc.start_time);
 
-	return snprintf(buf, PAGE_SIZE, "%d\n", info->sc.start_time);
+	{
+		ssize_t out = snprintf(buf, PAGE_SIZE, "%d\n", info->sc.start_time);
+
+		power_supply_put(chg_psy);
+		return out;
+	}
 }
 
 static ssize_t sc_stime_store(
@@ -2544,14 +2561,18 @@ static ssize_t sc_stime_store(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	if (buf != NULL && size != 0) {
 		chr_err("[smartcharging stime] buf is %s\n", buf);
 		ret = kstrtol(buf, 10, &val);
-		if (ret == -ERANGE || ret == -EINVAL)
+		if (ret == -ERANGE || ret == -EINVAL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		if (val < 0) {
 			chr_err(
 				"[smartcharging stime] val is %ld ??\n",
@@ -2566,6 +2587,7 @@ static ssize_t sc_stime_store(
 			"[smartcharging stime]enable smartcharging=%d\n",
 			info->sc.start_time);
 	}
+	power_supply_put(chg_psy);
 	return size;
 }
 static DEVICE_ATTR_RW(sc_stime);
@@ -2583,14 +2605,21 @@ static ssize_t sc_etime_show(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	chr_err(
 	"[smartcharging etime] : %d\n",
 	info->sc.end_time);
 
-	return snprintf(buf, PAGE_SIZE, "%d\n", info->sc.end_time);
+	{
+		ssize_t out = snprintf(buf, PAGE_SIZE, "%d\n", info->sc.end_time);
+
+		power_supply_put(chg_psy);
+		return out;
+	}
 }
 
 static ssize_t sc_etime_store(
@@ -2608,14 +2637,18 @@ static ssize_t sc_etime_store(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	if (buf != NULL && size != 0) {
 		chr_err("[smartcharging etime] buf is %s\n", buf);
 		ret = kstrtol(buf, 10, &val);
-		if (ret == -ERANGE || ret == -EINVAL)
+		if (ret == -ERANGE || ret == -EINVAL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		if (val < 0) {
 			chr_err(
 				"[smartcharging etime] val is %ld ??\n",
@@ -2630,6 +2663,7 @@ static ssize_t sc_etime_store(
 			"[smartcharging stime]enable smartcharging=%d\n",
 			info->sc.end_time);
 	}
+	power_supply_put(chg_psy);
 	return size;
 }
 static DEVICE_ATTR_RW(sc_etime);
@@ -2647,14 +2681,21 @@ static ssize_t sc_tuisoc_show(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	chr_err(
 	"[smartcharging target uisoc] : %d\n",
 	info->sc.target_percentage);
 
-	return snprintf(buf, PAGE_SIZE, "%d\n", info->sc.target_percentage);
+	{
+		ssize_t out = snprintf(buf, PAGE_SIZE, "%d\n", info->sc.target_percentage);
+
+		power_supply_put(chg_psy);
+		return out;
+	}
 }
 
 static ssize_t sc_tuisoc_store(
@@ -2672,14 +2713,18 @@ static ssize_t sc_tuisoc_store(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	if (buf != NULL && size != 0) {
 		chr_err("[smartcharging tuisoc] buf is %s\n", buf);
 		ret = kstrtol(buf, 10, &val);
-		if (ret == -ERANGE || ret == -EINVAL)
+		if (ret == -ERANGE || ret == -EINVAL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		if (val < 0) {
 			chr_err(
 				"[smartcharging tuisoc] val is %ld ??\n",
@@ -2694,6 +2739,7 @@ static ssize_t sc_tuisoc_store(
 			"[smartcharging stime]tuisoc=%d\n",
 			info->sc.target_percentage);
 	}
+	power_supply_put(chg_psy);
 	return size;
 }
 static DEVICE_ATTR_RW(sc_tuisoc);
@@ -2711,14 +2757,21 @@ static ssize_t sc_ibat_limit_show(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	chr_err(
 	"[smartcharging ibat limit] : %d\n",
 	info->sc.current_limit);
 
-	return snprintf(buf, PAGE_SIZE, "%d\n", info->sc.current_limit);
+	{
+		ssize_t out = snprintf(buf, PAGE_SIZE, "%d\n", info->sc.current_limit);
+
+		power_supply_put(chg_psy);
+		return out;
+	}
 }
 
 static ssize_t sc_ibat_limit_store(
@@ -2736,14 +2789,18 @@ static ssize_t sc_ibat_limit_store(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	if (buf != NULL && size != 0) {
 		chr_err("[smartcharging ibat limit] buf is %s\n", buf);
 		ret = kstrtol(buf, 10, &val);
-		if (ret == -ERANGE || ret == -EINVAL)
+		if (ret == -ERANGE || ret == -EINVAL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		if (val < 0) {
 			chr_err(
 				"[smartcharging ibat limit] val is %ld ??\n",
@@ -2758,6 +2815,7 @@ static ssize_t sc_ibat_limit_store(
 			"[smartcharging ibat limit]=%d\n",
 			info->sc.current_limit);
 	}
+	power_supply_put(chg_psy);
 	return size;
 }
 static DEVICE_ATTR_RW(sc_ibat_limit);
@@ -2776,10 +2834,13 @@ static ssize_t enable_power_path_show(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	charger_dev_is_powerpath_enabled(info->chg1_dev, &power_path_en);
+	power_supply_put(chg_psy);
 	return snprintf(buf, PAGE_SIZE, "%d\n", power_path_en);
 }
 
@@ -2799,13 +2860,17 @@ static ssize_t enable_power_path_store(
 		return -EINVAL;
 	}
 	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-	if (info == NULL)
+	if (info == NULL) {
+		power_supply_put(chg_psy);
 		return -EINVAL;
+	}
 
 	if (buf != NULL && size != 0) {
 		ret = kstrtoul(buf, 10, &val);
-		if (ret == -ERANGE || ret == -EINVAL)
+		if (ret == -ERANGE || ret == -EINVAL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		if (val == 0)
 			enable = false;
 		else
@@ -2816,6 +2881,7 @@ static ssize_t enable_power_path_store(
 		chr_err("%s: enable power path = %d\n", __func__, enable);
 	}
 
+	power_supply_put(chg_psy);
 	return size;
 }
 static DEVICE_ATTR_RW(enable_power_path);
@@ -2835,6 +2901,7 @@ int mtk_chg_enable_vbus_ovp(bool enable)
 		}
 
 		pinfo = (struct mtk_charger *)power_supply_get_drvdata(psy);
+		power_supply_put(psy);
 		if (pinfo == NULL) {
 			chr_err("[%s]mtk_gauge is not rdy\n", __func__);
 			return -1;
@@ -3824,6 +3891,7 @@ int mmi_get_prop_from_charger(struct mtk_charger *info,
 	}
 
 	rc = power_supply_get_property(chg_psy, psp, val);
+	power_supply_put(chg_psy);
 
 	return rc;
 }
@@ -4178,6 +4246,22 @@ static bool mmi_has_current_tapered(struct mtk_charger *info,
 	return change_state;
 }
 
+static bool mmi_is_any_dvchg_enabled(struct mtk_charger *info)
+{
+	bool en = false;
+
+	if (!info)
+		return false;
+	if (info->dvchg1_dev &&
+	    charger_dev_is_enabled(info->dvchg1_dev, &en) == 0 && en)
+		return true;
+	en = false;
+	if (info->dvchg2_dev &&
+	    charger_dev_is_enabled(info->dvchg2_dev, &en) == 0 && en)
+		return true;
+	return false;
+}
+
 #define WEAK_CHRG_THRSH 450
 #define TURBO_CHRG_THRSH 2500
 void mmi_charge_rate_check(struct mtk_charger *info)
@@ -4186,6 +4270,7 @@ void mmi_charge_rate_check(struct mtk_charger *info)
 	int rc = 0;
 	int rp_level = 0;
 	union power_supply_propval val;
+	union power_supply_propval st_val = { .intval = POWER_SUPPLY_STATUS_UNKNOWN };
 	int qc_chg_type = 0;
 
 	if (info == NULL)
@@ -4219,6 +4304,17 @@ void mmi_charge_rate_check(struct mtk_charger *info)
 		goto end_rate_check;
 	} else if (!val.intval) {
 		pr_info("[%s]usb off line\n", __func__);
+		info->mmi.charge_rate = POWER_SUPPLY_CHARGE_RATE_NONE;
+		goto end_rate_check;
+	}
+
+	if (info->cmd_discharging) {
+		info->mmi.charge_rate = POWER_SUPPLY_CHARGE_RATE_NONE;
+		goto end_rate_check;
+	}
+	if (mmi_get_prop_from_charger(info, POWER_SUPPLY_PROP_STATUS, &st_val) == 0 &&
+	    st_val.intval == POWER_SUPPLY_STATUS_DISCHARGING &&
+	    !mmi_is_any_dvchg_enabled(info)) {
 		info->mmi.charge_rate = POWER_SUPPLY_CHARGE_RATE_NONE;
 		goto end_rate_check;
 	}
@@ -4305,16 +4401,19 @@ static int mmi_get_battery_age(void)
 	}
 
 	gauge = (struct mtk_gauge *)power_supply_get_drvdata(psy);
-	if (gauge == NULL) {
+	if (gauge == NULL || gauge->gm == NULL) {
 		pr_err("[%s]mtk_gauge is not rdy\n", __func__);
+		power_supply_put(psy);
 		return 100;
 	}
 
 	gauge->gm->aging_factor =
 		gauge->gm->aging_factor > 10000? 10000: gauge->gm->aging_factor;
+	rc = gauge->gm->aging_factor / 100;
 	pr_info("[%s]battery age is %d\n", __func__, gauge->gm->aging_factor);
+	power_supply_put(psy);
 
-	return gauge->gm->aging_factor /100;
+	return rc;
 }
 
 static ssize_t age_show(struct device *dev,
@@ -5817,6 +5916,7 @@ static void charger_status_check(struct mtk_charger *info)
 			if (status.intval == POWER_SUPPLY_STATUS_NOT_CHARGING)
 				charging = false;
 		}
+		power_supply_put(chg_psy);
 	}
 	if (charging != info->is_charging)
 		power_supply_changed(info->psy1);
@@ -5827,7 +5927,6 @@ int mmi_charger_get_batt_status(void)
 {
 	static struct power_supply *chg_psy = NULL;
 	struct power_supply *wl_psy = NULL;
-	struct power_supply *dv2_chg_psy = NULL;
 	union power_supply_propval online;
 	union power_supply_propval wls_online;
 	union power_supply_propval status;
@@ -5841,6 +5940,7 @@ int mmi_charger_get_batt_status(void)
 	} else {
 		ret = power_supply_get_property(wl_psy,
 			POWER_SUPPLY_PROP_ONLINE, &wls_online);
+		power_supply_put(wl_psy);
 	}
 
 	if (IS_ERR_OR_NULL(chg_psy)) {
@@ -5865,22 +5965,21 @@ int mmi_charger_get_batt_status(void)
 
 	if (!online.intval) {
 		bat_status = POWER_SUPPLY_STATUS_DISCHARGING;
+	} else if (mmi_info->cmd_discharging) {
+		bat_status = POWER_SUPPLY_STATUS_NOT_CHARGING;
 	} else {
 		if (status.intval == POWER_SUPPLY_STATUS_NOT_CHARGING) {
 			bat_status =
 				POWER_SUPPLY_STATUS_NOT_CHARGING;
 
-			dv2_chg_psy = power_supply_get_by_name("mtk-mst-div-chg");
-			if (!IS_ERR_OR_NULL(dv2_chg_psy)) {
-				ret = power_supply_get_property(dv2_chg_psy,
-					POWER_SUPPLY_PROP_ONLINE, &online);
-				if (online.intval) {
-					bat_status =
-						POWER_SUPPLY_STATUS_CHARGING;
-					status.intval =
-						POWER_SUPPLY_STATUS_CHARGING;
-				}
+			if (mmi_is_any_dvchg_enabled(mmi_info)) {
+				bat_status = POWER_SUPPLY_STATUS_CHARGING;
+				status.intval = POWER_SUPPLY_STATUS_CHARGING;
 			}
+		} else if (status.intval == POWER_SUPPLY_STATUS_DISCHARGING) {
+			bat_status = mmi_is_any_dvchg_enabled(mmi_info) ?
+				POWER_SUPPLY_STATUS_CHARGING :
+				POWER_SUPPLY_STATUS_DISCHARGING;
 		} else if (status.intval == POWER_SUPPLY_STATUS_FULL)
 			bat_status =
 				POWER_SUPPLY_STATUS_FULL;
@@ -6699,7 +6798,13 @@ static int psy_charger_get_property(struct power_supply *psy,
 		val->intval = get_charger_zcv(info, chg);
 		break;
 	case POWER_SUPPLY_PROP_USB_TYPE:
-		chr_debug("not yet\n");
+		if (info->pd_type == MTK_PD_CONNECT_PE_READY_SNK_APDO)
+			val->intval = POWER_SUPPLY_USB_TYPE_PD_PPS;
+		else if (info->pd_type == MTK_PD_CONNECT_PE_READY_SNK ||
+			 info->pd_type == MTK_PD_CONNECT_PE_READY_SNK_PD30)
+			val->intval = POWER_SUPPLY_USB_TYPE_PD;
+		else
+			val->intval = get_usb_type(info);
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_NOW:
 		ret = charger_dev_get_adc(info->chg1_dev,
@@ -7170,6 +7275,8 @@ int chg_alg_event(struct notifier_block *notifier,
 			unsigned long event, void *data)
 {
 	chr_err("%s: evt:%lu\n", __func__, event);
+	if (event == EVT_ALGO_STOP && mmi_info)
+		_wake_up_charger(mmi_info);
 
 	return NOTIFY_DONE;
 }
