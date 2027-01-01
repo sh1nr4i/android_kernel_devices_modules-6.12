@@ -108,7 +108,7 @@ out:
 	return ret;
 }
 
-static bool is_typec_adapter(struct mtk_charger *info)
+static bool is_typec_adapter(struct mtk_charger *info, bool is_basic)
 {
 	int rp;
 	int cap_type;
@@ -118,7 +118,9 @@ static bool is_typec_adapter(struct mtk_charger *info)
 
 	rp = adapter_dev_get_property(info->adapter_dev[PD], TYPEC_RP_LEVEL);
 	cap_type = adapter_dev_get_property(info->adapter_dev[PD], CAP_TYPE);
-	if (cap_type == MTK_CAP_TYPE_UNKNOWN && rp != 500)
+	if ((cap_type == MTK_CAP_TYPE_UNKNOWN ||
+	     (is_basic && (cap_type == MTK_PD || cap_type == MTK_PD_APDO))) &&
+	    rp > 500)
 		return true;
 
 	return false;
@@ -340,7 +342,7 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 			pdata->input_current_limit_by_aicl =
 				info->data.max_dmivr_charger_current;
 	}
-	if (is_typec_adapter(info)) {
+	if (is_typec_adapter(info, is_basic)) {
 		if (adapter_dev_get_property(info->adapter_dev[PD], TYPEC_RP_LEVEL) == 3000) {
 			if (info->mmi.typec_rp_max_current)
 				pdata->input_current_limit = info->mmi.typec_rp_max_current;

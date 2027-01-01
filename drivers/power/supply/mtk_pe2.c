@@ -211,7 +211,7 @@ int pe2_reset_ta_vchr(struct chg_alg_device *alg)
 		return -EHAL;
 	}
 	/* Measure VBAT */
-	pe2->vbat_orig = pe2_hal_get_vbus(alg);
+	pe2->vbat_orig = pe2_hal_get_vbat(alg);
 	pe2_dbg("%s: OK\n", __func__);
 
 	return ret;

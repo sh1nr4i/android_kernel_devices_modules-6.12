@@ -358,11 +358,28 @@ static int rt9471_is_enabled(struct charger_device *chg_dev, bool *en)
 	return ret;
 }
 
+static void rt9471_rearm_sdp_retry_if_needed(struct rt9471_chip *chip)
+{
+	mutex_lock(&chip->lock);
+	if (chip->online && !chip->bc12_en &&
+	    (chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN ||
+	     chip->psy_usb_type == POWER_SUPPLY_USB_TYPE_SDP) &&
+	    chip->bc12_retry_cnt < RT9471_BC12_MAX_SDP_RETRIES &&
+	    !mtk_musb_is_host_configured())
+		mod_delayed_work(system_wq, &chip->sdp_retry_work,
+				 msecs_to_jiffies(1000));
+	mutex_unlock(&chip->lock);
+}
+
 static int rt9471_enable_chip(struct charger_device *chg_dev, bool en)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
+	int ret;
 
-	return regmap_field_write(chip->rm_fields[F_HZ], en ? 0 : 1);
+	ret = regmap_field_write(chip->rm_fields[F_HZ], en ? 0 : 1);
+	if (!ret && en)
+		rt9471_rearm_sdp_retry_if_needed(chip);
+	return ret;
 }
 
 static int rt9471_is_chip_enabled(struct charger_device *chg_dev, bool *en)
@@ -481,8 +498,12 @@ static int rt9471_get_mivr_state(struct charger_device *chg_dev, bool *in_loop)
 static int rt9471_enable_powerpath(struct charger_device *chg_dev, bool en)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
+	int ret;
 
-	return regmap_field_write(chip->rm_fields[F_HZ], en ? 0 : 1);
+	ret = regmap_field_write(chip->rm_fields[F_HZ], en ? 0 : 1);
+	if (!ret && en)
+		rt9471_rearm_sdp_retry_if_needed(chip);
+	return ret;
 }
 
 static int rt9471_is_powerpath_enabled(struct charger_device *chg_dev, bool *en)
@@ -521,8 +542,12 @@ static int rt9471_enable_te(struct charger_device *chg_dev, bool en)
 static int rt9471_enable_hz(struct charger_device *chg_dev, bool en)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
+	int ret;
 
-	return regmap_field_write(chip->rm_fields[F_HZ], en ? 1 : 0);
+	ret = regmap_field_write(chip->rm_fields[F_HZ], en ? 1 : 0);
+	if (!ret && !en)
+		rt9471_rearm_sdp_retry_if_needed(chip);
+	return ret;
 }
 
 static int rt9471_enable_otg(struct charger_device *chg_dev, bool en)

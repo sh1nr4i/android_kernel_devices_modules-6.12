@@ -116,7 +116,7 @@ static void find_active_idx_and_notification(struct mtk_pd_adapter_info *info,
 {
 	int i = 0, active_idx = 0, pre_active_idx = info->active_idx;
 	struct adapter_device *adapter = info->adapter;
-	unsigned long evt = pd_type_to_adapter_event(info->pd_type[active_idx]);
+	unsigned long evt;
 
 	/* lower index has higher priority */
 	for (i = 0; i < info->nr_port; i++) {
@@ -127,6 +127,8 @@ static void find_active_idx_and_notification(struct mtk_pd_adapter_info *info,
 	}
 	if (i >= info->nr_port)
 		active_idx = pre_active_idx;
+
+	evt = pd_type_to_adapter_event(info->pd_type[active_idx]);
 
 	if (active_idx != pre_active_idx) {
 		if (info->pd_type[pre_active_idx] != MTK_PD_CONNECT_NONE)
@@ -369,7 +371,7 @@ static inline int pd_get_cap_pdo(struct mtk_pd_adapter_info *info,
 
 	dev_info(info->dev, "%s nr:%d idx:%d\n",
 			    __func__, pd_cap.nr, pd_cap.selected_cap_idx);
-	cap->selected_cap_idx = pd_cap.selected_cap_idx - 1;
+	cap->selected_cap_idx = 0;
 	for (i = 0, j = 0; i < pd_cap.nr && j < ADAPTER_CAP_MAX_NR; i++) {
 		if (pd_cap.type[i] != (int) TCPM_POWER_CAP_VAL_TYPE_FIXED)
 			continue;
@@ -380,6 +382,9 @@ static inline int pd_get_cap_pdo(struct mtk_pd_adapter_info *info,
 		cap->maxwatt[j] = pd_cap.max_mv[i] * pd_cap.ma[i];
 		cap->minwatt[j] = pd_cap.min_mv[i] * pd_cap.ma[i];
 		cap->type[j] = MTK_PD;
+		if (pd_cap.selected_cap_idx > 0 &&
+		    i == pd_cap.selected_cap_idx - 1)
+			cap->selected_cap_idx = j;
 		j++;
 	}
 	cap->nr = j;

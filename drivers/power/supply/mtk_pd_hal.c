@@ -137,14 +137,17 @@ int pd_hal_is_adapter_ready(struct chg_alg_device *alg)
 		pd_err("%s Couldn't get chg_psy\n", __func__);
 	else {
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-		if (info->select_adapter) {
+		if (info && info->select_adapter) {
 			pd_dbg("%s ta_cap:%d\n", __func__, info->ta_capability);
 			hal->adapter = info->select_adapter;
-			if (info->ta_capability == APDO_TA || info->ta_capability == WO_APDO_TA)
+			if (info->ta_capability == APDO_TA || info->ta_capability == WO_APDO_TA) {
+				power_supply_put(chg_psy);
 				return ALG_READY;
-			else
-				return ALG_TA_NOT_SUPPORT;
+			}
+			power_supply_put(chg_psy);
+			return ALG_TA_NOT_SUPPORT;
 		}
+		power_supply_put(chg_psy);
 	}
 	return ALG_TA_CHECKING;
 }
@@ -185,10 +188,11 @@ static int get_pmic_vbus(int *vchr)
 	static struct power_supply *chg_psy;
 	int ret;
 
-	if (chg_psy == NULL)
+	if (IS_ERR_OR_NULL(chg_psy))
 		chg_psy = power_supply_get_by_name("mtk_charger_type");
-	if (chg_psy == NULL) {
+	if (IS_ERR_OR_NULL(chg_psy)) {
 		pd_err("%s Couldn't get chg_psy\n", __func__);
+		chg_psy = NULL;
 		ret = -1;
 	} else {
 		ret = power_supply_get_property(chg_psy,
@@ -230,8 +234,10 @@ int pd_hal_get_ibus(struct chg_alg_device *alg, int *ibus)
 		return -EINVAL;
 	hal = chg_alg_dev_get_drv_hal_data(alg);
 	ret = charger_dev_get_ibus(hal->chg1_dev, ibus);
-	if (ret < 0)
-		pd_err("%s: get vbus failed: %d\n", __func__, ret);
+	if (ret == -EOPNOTSUPP)
+		pd_dbg("%s: get ibus unsupported\n", __func__);
+	else if (ret < 0)
+		pd_err("%s: get ibus failed: %d\n", __func__, ret);
 
 	return ret;
 }
@@ -261,8 +267,6 @@ int pd_hal_get_mivr(struct chg_alg_device *alg,
 		return -EINVAL;
 
 	hal = chg_alg_dev_get_drv_hal_data(alg);
-
-	charger_dev_get_mivr(hal->chg1_dev, mivr1);
 
 	if (chgidx == CHG1)
 		charger_dev_get_mivr(hal->chg1_dev, mivr1);
@@ -377,7 +381,6 @@ int pd_hal_set_input_current(struct chg_alg_device *alg,
 		return -EINVAL;
 
 	hal = chg_alg_dev_get_drv_hal_data(alg);
-	charger_dev_set_input_current(hal->chg1_dev, ua);
 
 	if (chgidx == CHG1)
 		charger_dev_set_input_current(hal->chg1_dev, ua);
@@ -436,7 +439,6 @@ int pd_hal_set_charging_current(struct chg_alg_device *alg,
 		return -EINVAL;
 
 	hal = chg_alg_dev_get_drv_hal_data(alg);
-	charger_dev_set_charging_current(hal->chg1_dev, ua);
 
 	if (chgidx == CHG1)
 		charger_dev_set_charging_current(hal->chg1_dev, ua);
@@ -714,9 +716,11 @@ int pd_hal_get_log_level(struct chg_alg_device *alg)
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
 		if (info == NULL) {
 			pd_err("%s info is NULL\n", __func__);
+			power_supply_put(chg_psy);
 			return -1;
 		}
 		ret = info->log_level;
+		power_supply_put(chg_psy);
 	}
 
 	return ret;
