@@ -2689,6 +2689,23 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	priv = crtc->dev->dev_private;
 	crtc_idx = (unsigned long)drm_crtc_index(crtc);
 
+	if (state->comp_state.comp_id) {
+		lye_idx = state->comp_state.lye_id;
+		ext_lye_idx = state->comp_state.ext_lye_id;
+	} else
+		lye_idx = idx;
+
+	/* Reject YUV formats unsupported by ovl_fmt_convert() before AFBC/OVL config */
+	if (mtk_is_yuv(fmt) &&
+	    fmt != DRM_FORMAT_UYVY && fmt != DRM_FORMAT_YUYV &&
+	    fmt != DRM_FORMAT_Y410) {
+		pending->enable = false;
+		mtk_ovl_layer_off(comp, lye_idx, ext_lye_idx, handle);
+		DDPPR_ERR("%s: unsupported OVL YUV fmt %p4cc (0x%x), skipping\n",
+			  __func__, &fmt, fmt);
+		return;
+	}
+
 	/* handle dim layer for compression flag & color dim*/
 	if (fmt == DRM_FORMAT_C8) {
 		pending->prop_val[PLANE_PROP_COMPRESS] = 0;
@@ -2722,22 +2739,9 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 		if (drm_crtc_index(crtc) == 0)
 			rotate = 1;
 
-	if (state->comp_state.comp_id) {
-		lye_idx = state->comp_state.lye_id;
-		ext_lye_idx = state->comp_state.ext_lye_id;
-	} else
-		lye_idx = idx;
-
 	if (fmt == DRM_FORMAT_RGB332) {
 		pending->enable = false;
 		DDPINFO("%s: DRM_FORMAT_RGB332 not support, so skip it\n", __func__);
-	} else if (fmt == DRM_FORMAT_NV12 || fmt == DRM_FORMAT_NV21 ||
-		   fmt == DRM_FORMAT_P010 || fmt == DRM_FORMAT_YVYU ||
-		   fmt == DRM_FORMAT_VYUY) {
-		/* ovl_fmt_convert() lacks these and falls back to RGB565 */
-		pending->enable = false;
-		DDPPR_ERR("%s: unsupported OVL YUV fmt 0x%x, skipping\n",
-			  __func__, fmt);
 	}
 	if (ovl->ovl_dis == true && pending->enable == true) {
 		if ((priv->data->mmsys_id == MMSYS_MT6985 ||
@@ -3764,6 +3768,14 @@ bool compr_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 		ext_lye_idx = state->comp_state.ext_lye_id;
 	} else
 		lye_idx = idx;
+
+	/* Never enable AFBC (YUV_TRANS=1) on YUV or degenerate dimensions/vpitch */
+	if (compress && (mtk_is_yuv(fmt) || vpitch == 0 || src_w == 0 || src_h == 0)) {
+		DDPPR_ERR("%s: bypass AFBC for fmt=%p4cc vpitch=%u src=%ux%u\n",
+			  __func__, &fmt, vpitch, src_w, src_h);
+		compress = 0;
+		pending->prop_val[PLANE_PROP_COMPRESS] = 0;
+	}
 
 	/* 1. cal & set OVL_LX_FBDC_EN */
 	lx_fbdc_en = (compress != 0);
