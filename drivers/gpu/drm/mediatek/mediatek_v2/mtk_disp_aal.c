@@ -3540,6 +3540,8 @@ static int disp_aal_probe(struct platform_device *pdev)
 	}
 
 	if (of_property_read_u32(dev->of_node, "mtk-aal-support",
+		&priv->primary_data->aal_fo->mtk_aal_support) &&
+	    of_property_read_u32(dev->of_node, "mtk_aal_support",
 		&priv->primary_data->aal_fo->mtk_aal_support)) {
 		PQ_ERR("%s, comp_id: %d, mtk_aal_support = %d\n",
 			__func__, comp_id, priv->primary_data->aal_fo->mtk_aal_support);
@@ -3547,6 +3549,8 @@ static int disp_aal_probe(struct platform_device *pdev)
 	}
 
 	if (of_property_read_u32(dev->of_node, "mtk-cabc-no-support",
+		&priv->primary_data->aal_fo->mtk_cabc_no_support) &&
+	    of_property_read_u32(dev->of_node, "mtk_cabc_no_support",
 		&priv->primary_data->aal_fo->mtk_cabc_no_support)) {
 		PQ_ERR("%s, comp_id: %d, mtk-cabc-no-support = %d\n",
 			__func__, comp_id, priv->primary_data->aal_fo->mtk_cabc_no_support);
@@ -3554,6 +3558,8 @@ static int disp_aal_probe(struct platform_device *pdev)
 	}
 
 	if (of_property_read_u32(dev->of_node, "mtk-dre30-support",
+		&priv->primary_data->aal_fo->mtk_dre30_support) &&
+	    of_property_read_u32(dev->of_node, "mtk_dre30_support",
 		&priv->primary_data->aal_fo->mtk_dre30_support)) {
 		PQ_ERR("%s, comp_id: %d, mtk_dre30_support = %d\n",
 			__func__, comp_id, priv->primary_data->aal_fo->mtk_dre30_support);
@@ -3604,27 +3610,33 @@ static int disp_aal_probe(struct platform_device *pdev)
 		else
 			break;
 		dre3_pdev = of_find_device_by_node(dre3_dev_node);
-		if (dre3_pdev)
+		if (dre3_pdev) {
 			pr_notice("found dre3 aal device, it's another hw\n");
-		else
+		} else {
+			of_node_put(dre3_dev_node);
 			break;
-		of_node_put(dre3_dev_node);
+		}
 		priv->dre3_hw.dev = &dre3_pdev->dev;
 		priv->dre3_hw.va = of_iomap(dre3_pdev->dev.of_node, 0);
 		if (!priv->dre3_hw.va) {
 			pr_notice("cannot found allocate dre3 va!\n");
+			of_node_put(dre3_dev_node);
 			break;
 		}
 		ret = of_address_to_resource(
 			dre3_pdev->dev.of_node, 0, &dre3_res);
 		if (ret) {
 			pr_notice("cannot found allocate dre3 resource!\n");
+			of_node_put(dre3_dev_node);
 			break;
 		}
 		priv->dre3_hw.pa = dre3_res.start;
 
-		if (of_property_read_string(dre3_dev_node, "clock-names", &clock_name))
+		if (!of_property_read_string(dre3_dev_node, "clock-names", &clock_name))
 			priv->dre3_hw.clk = of_clk_get_by_name(dre3_dev_node, clock_name);
+		else
+			priv->dre3_hw.clk = ERR_PTR(-ENOENT);
+		of_node_put(dre3_dev_node);
 
 		if (IS_ERR(priv->dre3_hw.clk)) {
 			pr_notice("fail @ dre3 clock. name:%s\n",
@@ -4366,6 +4378,7 @@ static int aal_510_exec_frame_cfg(struct drm_crtc *crtc,
 	mtk_drm_idlemgr_kick(__func__, crtc, false);
 	mtk_vidle_user_power_keep(DISP_VIDLE_USER_CRTC);
 	if (cmdq_pkt_flush_threaded(pkt, aal_510_cmdq_cb, cb_data) < 0) {
+		cmdq_pkt_destroy(pkt);
 		kfree(cb_data);
 		ret = -EIO;
 	} else if (!mtk_drm_use_retrigger(priv)) {

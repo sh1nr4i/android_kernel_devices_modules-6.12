@@ -803,6 +803,8 @@ static void disp_dither_parse_dts(const struct device_node *np,
 	struct mtk_disp_dither_primary *primary_data = dither_data->primary_data;
 
 	if (of_property_read_u32(np, "pure-clr-det",
+		&primary_data->pure_clr_param->pure_clr_det) &&
+	    of_property_read_u32(np, "pure_clr_det",
 		&primary_data->pure_clr_param->pure_clr_det)) {
 		PQ_ERR("comp_id: %d, pure_clr_det = %d\n",
 			comp_id, primary_data->pure_clr_param->pure_clr_det);
@@ -810,13 +812,26 @@ static void disp_dither_parse_dts(const struct device_node *np,
 	}
 
 	if (of_property_read_u32(np, "pure-clr-num",
+		&primary_data->pure_clr_param->pure_clr_num) &&
+	    of_property_read_u32(np, "pure_clr_num",
 		&primary_data->pure_clr_param->pure_clr_num)) {
 		PQ_ERR("comp_id: %d, pure_clr_num = %d\n",
 			comp_id, primary_data->pure_clr_param->pure_clr_num);
 		primary_data->pure_clr_param->pure_clr_num = 0;
 	}
 
-	if (of_property_read_u32_array(np, "pure-clr-rgb",
+	if (primary_data->pure_clr_param->pure_clr_num > PURE_CLR_NUM_MAX) {
+		PQ_ERR("comp_id: %d, pure_clr_num %u > %u, clamping\n",
+			comp_id, primary_data->pure_clr_param->pure_clr_num,
+			PURE_CLR_NUM_MAX);
+		primary_data->pure_clr_param->pure_clr_num = PURE_CLR_NUM_MAX;
+	}
+
+	if (primary_data->pure_clr_param->pure_clr_num &&
+	    of_property_read_u32_array(np, "pure-clr-rgb",
+		&primary_data->pure_clr_param->pure_clr[0][0],
+		PURE_CLR_RGB * primary_data->pure_clr_param->pure_clr_num) &&
+	    of_property_read_u32_array(np, "pure_clr_rgb",
 		&primary_data->pure_clr_param->pure_clr[0][0],
 		PURE_CLR_RGB * primary_data->pure_clr_param->pure_clr_num)) {
 		PQ_ERR("comp_id: %d, get pure_clr error\n", comp_id);

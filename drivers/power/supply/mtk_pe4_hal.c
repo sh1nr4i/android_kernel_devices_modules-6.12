@@ -284,15 +284,17 @@ int pe4_hal_is_adapter_ready(struct chg_alg_device *alg)
 		pe4_err("%s Couldn't get chg_psy\n", __func__);
 	else {
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-		if (info->select_adapter) {
+		if (info && info->select_adapter) {
 			pe4_dbg("%s ta_cap:%d\n", __func__, info->ta_capability);
 			hal->adapter = info->select_adapter;
+			power_supply_put(chg_psy);
 			if (info->ta_capability == APDO_TA ||
 				info->ta_capability == ONLY_APDO_TA)
 				return ALG_READY;
 			else
 				return ALG_TA_NOT_SUPPORT;
 		}
+		power_supply_put(chg_psy);
 	}
 	return ALG_TA_CHECKING;
 }
@@ -489,6 +491,7 @@ int pe4_hal_force_disable_powerpath(struct chg_alg_device *alg,
 	prop.intval = (int)disable;
 	ret = power_supply_set_property(chg_psy,
 		POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX, &prop);
+	power_supply_put(chg_psy);
 	pe4_dbg("%s disable_powerpath:%d\n", __func__, prop.intval);
 
 	return ret;
@@ -615,6 +618,7 @@ static int get_pmic_vbus(int *vchr)
 	} else {
 		ret = power_supply_get_property(chg_psy,
 			POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop);
+		power_supply_put(chg_psy);
 	}
 	*vchr = prop.intval;
 
@@ -757,11 +761,12 @@ int pe4_hal_get_charger_type(struct chg_alg_device *alg)
 		return 0;
 	} else {
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-		ret = info->chr_type;
+		ret = info ? info->chr_type : 0;
+		power_supply_put(chg_psy);
 	}
 
 	pe4_dbg("%s type:%d\n", __func__, ret);
-	return info->chr_type;
+	return ret;
 }
 
 int pe4_hal_reset_eoc_state(struct chg_alg_device *alg)
@@ -1056,9 +1061,11 @@ int pe4_hal_get_log_level(struct chg_alg_device *alg)
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
 		if (info == NULL) {
 			pe4_err("%s info is NULL\n", __func__);
+			power_supply_put(chg_psy);
 			return -1;
 		}
 		ret = info->log_level;
+		power_supply_put(chg_psy);
 	}
 
 	return ret;

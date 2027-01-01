@@ -180,6 +180,7 @@ int bm_get_vsys(struct mtk_battery_manager *bm)
 	psy = power_supply_get_by_name("mtk-master-charger");
 	if (psy) {
 		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_POWER_NOW, &val);
+		power_supply_put(psy);
 		if (ret >= 0)
 			ret = val.intval / 1000;
 		else {

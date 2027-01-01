@@ -292,9 +292,11 @@ static int get_pmic_vbus(struct mtk_charger *info, int *vchr)
 	static struct power_supply *chg_psy;
 	int ret;
 
-	chg_psy = power_supply_get_by_name("mtk_charger_type");
-	if (chg_psy == NULL || IS_ERR(chg_psy)) {
+	if (IS_ERR_OR_NULL(chg_psy))
+		chg_psy = power_supply_get_by_name("mtk_charger_type");
+	if (IS_ERR_OR_NULL(chg_psy)) {
 		chr_err("%s Couldn't get chg_psy\n", __func__);
+		chg_psy = NULL;
 		ret = -1;
 	} else {
 		ret = power_supply_get_property(chg_psy,
@@ -418,8 +420,10 @@ bool is_charger_exist(struct mtk_charger *info)
 	}
 
 	if (ret <= 0) {
-		wl_psy = power_supply_get_by_name("wireless");
-		if (wl_psy == NULL || IS_ERR(wl_psy)) {
+		if (IS_ERR_OR_NULL(wl_psy))
+			wl_psy = power_supply_get_by_name("wireless");
+		if (IS_ERR_OR_NULL(wl_psy)) {
+			wl_psy = NULL;
 			chr_err("%s Couldn't get wl_psy\n", __func__);
 			wlc_prop.intval = 0;
 		} else {

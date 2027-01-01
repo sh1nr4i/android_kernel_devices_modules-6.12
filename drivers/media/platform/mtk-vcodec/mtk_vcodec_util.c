@@ -1162,7 +1162,7 @@ int mtk_vcodec_alloc_mem(struct vcodec_mem_obj *mem, struct device *dev,
 		O_RDWR | O_CLOEXEC, DMA_HEAP_VALID_HEAP_FLAGS);
 	if (IS_ERR_OR_NULL(dbuf)) {
 		mtk_v4l2_err("buffer alloc fail");
-		ret = PTR_ERR(dbuf);
+		ret = IS_ERR(dbuf) ? PTR_ERR(dbuf) : -ENOMEM;
 		goto alloc_mem_err;
 	}
 

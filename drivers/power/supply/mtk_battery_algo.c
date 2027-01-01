@@ -88,6 +88,7 @@ int get_charger_exist(void)
 	if (psy != NULL) {
 		ret = power_supply_get_property(psy,
 			POWER_SUPPLY_PROP_ONLINE, &val);
+		power_supply_put(psy);
 		if (val.intval == true && ret == 0)
 			return true;
 	}
@@ -96,6 +97,7 @@ int get_charger_exist(void)
 	if (psy != NULL) {
 		ret = power_supply_get_property(psy,
 			POWER_SUPPLY_PROP_ONLINE, &val);
+		power_supply_put(psy);
 		if (val.intval == true && ret == 0)
 			return true;
 	}

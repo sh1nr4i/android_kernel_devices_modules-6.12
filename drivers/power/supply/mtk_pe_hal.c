@@ -106,10 +106,11 @@ static int get_pmic_vbus(int *vchr)
 	static struct power_supply *chg_psy;
 	int ret;
 
-	if (chg_psy == NULL)
+	if (IS_ERR_OR_NULL(chg_psy))
 		chg_psy = power_supply_get_by_name("mtk_charger_type");
-	if (chg_psy == NULL || IS_ERR(chg_psy)) {
+	if (IS_ERR_OR_NULL(chg_psy)) {
 		pe_err("%s Couldn't get chg_psy\n", __func__);
+		chg_psy = NULL;
 		ret = -1;
 	} else {
 		ret = power_supply_get_property(chg_psy,
@@ -284,9 +285,12 @@ int pe_hal_get_charger_type(struct chg_alg_device *alg)
 		return -EINVAL;
 	} else {
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-		if (info == NULL)
+		if (info == NULL) {
+			power_supply_put(chg_psy);
 			return -EINVAL;
+		}
 		ret = info->chr_type;
+		power_supply_put(chg_psy);
 	}
 
 	pe_dbg("%s type:%d\n", __func__, ret);
@@ -430,9 +434,11 @@ int pe_hal_get_log_level(struct chg_alg_device *alg)
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
 		if (info == NULL) {
 			pe_err("%s info is NULL\n", __func__);
+			power_supply_put(chg_psy);
 			return -1;
 		}
 		ret = info->log_level;
+		power_supply_put(chg_psy);
 	}
 
 	return ret;
