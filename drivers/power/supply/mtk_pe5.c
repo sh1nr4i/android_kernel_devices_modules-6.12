@@ -76,6 +76,12 @@ int pe50_get_log_level(void)
 #define PE50_RESET_NOTIFY \
 	(BIT(EVT_DETACH) | BIT(EVT_HARDRESET))
 
+/* the manager polls readiness a few times per 10 s cycle */
+#define PE50_TA_AUTH_RETRY_MAX	6
+#define PE50_INIT_FAIL_MAX	3
+#define PE50_HW_FAIL_MAX	3
+#define PE50_ZERO_CUR_RETRY_MAX	20
+
 static const char *const pe50_dvchg_role_name[PE50_DVCHG_MAX] = {
 	"master", "slave",
 };
@@ -977,8 +983,11 @@ static int pe50_set_dvchg_charging(struct pe50_algo_info *info, bool en)
 		}
 	}
 	ret = pe50_enable_dvchg_charging(info, PE50_DVCHG_MASTER, en);
-	if (ret < 0)
+	if (ret < 0) {
+		if (en)
+			pe50_hal_enable_hz(info->alg, CHG1, false);
 		return ret;
+	}
 	if (!en) {
 		ret = pe50_hal_enable_hz(info->alg, CHG1, false);
 		if (ret < 0) {
@@ -1139,7 +1148,7 @@ static int pe50_send_notification(struct pe50_algo_info *info,
 /* Stop PE5.0 charging and reset parameter */
 static int pe50_stop(struct pe50_algo_info *info, struct pe50_stop_info *sinfo)
 {
-	int ret = 0;
+	int ret = 0, stop_ret = 0;
 	struct pe50_algo_data *data = info->data;
 	struct chg_alg_notify notify = {
 		.evt = EVT_ALGO_STOP,
@@ -1172,13 +1181,14 @@ static int pe50_stop(struct pe50_algo_info *info, struct pe50_stop_info *sinfo)
 		ret = pe50_enable_dvchg_charging(info, PE50_DVCHG_SLAVE, false);
 		if (ret < 0) {
 			PE50_ERR("disable slave dvchg fail(%d)\n", ret);
-			return ret;
+			stop_ret = ret;
 		}
 	}
 	ret = pe50_set_dvchg_charging(info, false);
 	if (ret < 0) {
-		PE50_ERR("disable dvchg fail\n");
-		return ret;
+		PE50_ERR("disable dvchg fail(%d)\n", ret);
+		if (!stop_ret)
+			stop_ret = ret;
 	}
 	mutex_lock(&data->notify_lock);
 	do_reset = !(data->notify & PE50_RESET_NOTIFY);
@@ -1200,7 +1210,7 @@ static int pe50_stop(struct pe50_algo_info *info, struct pe50_stop_info *sinfo)
 	pe50_enable_swchg_charging(info, true);
 	pe50_hal_enable_sw_vbusovp(info->alg, true);
 	pe50_send_notification(info, EVT_ALGO_STOP, &notify);
-	return 0;
+	return stop_ret;
 }
 
 static inline void pe50_init_algo_data(struct pe50_algo_info *info)
@@ -1221,6 +1231,7 @@ static inline void pe50_init_algo_data(struct pe50_algo_info *info)
 	data->idvchg_cc = ita_level[PE50_RCABLE_NORMAL] - desc->swchg_aicr;
 	data->idvchg_term = desc->idvchg_term;
 	data->err_retry_cnt = 0;
+	data->zero_cur_cnt = 0;
 	data->is_swchg_en = false;
 	data->is_dvchg_en[PE50_DVCHG_MASTER] = false;
 	data->is_dvchg_en[PE50_DVCHG_SLAVE] = false;
@@ -1312,6 +1323,7 @@ static inline int pe50_start(struct pe50_algo_info *info)
 		if (ret < 0) {
 			PE50_ERR("(%s) init chip fail(%d)\n",
 				pe50_dvchg_role_name[i], ret);
+			pe50_hal_enable_charging(info->alg, CHG1, true);
 			return ret;
 		}
 	}
@@ -1657,13 +1669,16 @@ static int pe50_algo_init_with_ta_cc(struct pe50_algo_info *info)
 		goto err;
 	}
 	data->err_retry_cnt = 0;
+	data->init_fail_cnt = 0;
 	data->state = PE50_ALGO_MEASURE_R;
 	return 0;
 err:
 	if (data->err_retry_cnt < PE50_INIT_RETRY_MAX) {
+		pe50_enable_swchg_charging(info, true);
 		data->err_retry_cnt++;
 		return 0;
 	}
+	data->init_fail_cnt++;
 	return pe50_stop(info, &sinfo);
 }
 
@@ -1818,13 +1833,16 @@ static int pe50_algo_init_with_ta_cv(struct pe50_algo_info *info)
 	}
 
 	data->err_retry_cnt = 0;
+	data->init_fail_cnt = 0;
 	data->state = PE50_ALGO_MEASURE_R;
 	return 0;
 err:
 	if (data->err_retry_cnt < PE50_INIT_RETRY_MAX) {
+		pe50_enable_swchg_charging(info, true);
 		data->err_retry_cnt++;
 		return 0;
 	}
+	data->init_fail_cnt++;
 	return pe50_stop(info, &sinfo);
 }
 
@@ -2482,6 +2500,19 @@ static int pe50_algo_ss_dvchg_with_ta_cv(struct pe50_algo_info *info)
 		goto out;
 	}
 
+	if (data->ita_measure < 50 && ibat < 0) {
+		if (++data->zero_cur_cnt >= PE50_ZERO_CUR_RETRY_MAX) {
+			PE50_ERR("ss no current (ita=%d, ibat=%d) for %u cycles, stop PE50\n",
+				 data->ita_measure, ibat, data->zero_cur_cnt);
+			data->hw_fail_cnt++;
+			goto out;
+		}
+	} else {
+		data->zero_cur_cnt = 0;
+		if (data->ita_measure >= 500 || ibat >= 500)
+			data->hw_fail_cnt = 0;
+	}
+
 	/* Turn on slave dvchg if ita_measure >= idvchg_ss_init, or if
 	 * single-CP thermal derating caps single-CP below idvchg_ss_init
 	 * while dual-CP still has headroom.
@@ -2902,6 +2933,19 @@ static int pe50_algo_cc_cv_with_ta_cv(struct pe50_algo_info *info)
 	if (ret < 0) {
 		PE50_ERR("get ibat fail(%d)\n", ret);
 		goto out;
+	}
+
+	if (data->ita_measure < 50 && ibat < 0) {
+		if (++data->zero_cur_cnt >= PE50_ZERO_CUR_RETRY_MAX) {
+			PE50_ERR("cc_cv no current (ita=%d, ibat=%d) for %u cycles, stop PE50\n",
+				 data->ita_measure, ibat, data->zero_cur_cnt);
+			data->hw_fail_cnt++;
+			goto out;
+		}
+	} else {
+		data->zero_cur_cnt = 0;
+		if (data->ita_measure >= 500 || ibat >= 500)
+			data->hw_fail_cnt = 0;
 	}
 
 	fcc_min = pe50_get_fcc_limit(data);
@@ -3508,6 +3552,7 @@ static bool pe50_is_ta_rdy(struct pe50_algo_info *info)
 		if (ret < 0)
 			return false;
 		data->ta_ready = true;
+		data->ta_auth_fail_cnt = 0;
 	}
 	return true;
 }
@@ -3580,6 +3625,10 @@ static inline int __pe50_plugout_reset(struct pe50_algo_info *info,
 
 	PE50_DBG("++\n");
 	data->ta_ready = false;
+	data->ta_auth_fail_cnt = 0;
+	data->init_fail_cnt = 0;
+	data->hw_fail_cnt = 0;
+	data->zero_cur_cnt = 0;
 	data->pwr_throttled = false;
 	memset(auth_data, 0, sizeof(*auth_data));
 	pe50_algo_data_partial_reset(info);
@@ -3627,12 +3676,14 @@ static int pe50_notify_detach_hdlr(struct pe50_algo_info *info)
 
 static int pe50_notify_hwerr_hdlr(struct pe50_algo_info *info)
 {
+	struct pe50_algo_data *data = info->data;
 	struct pe50_stop_info sinfo = {
 		.reset_ta = true,
 		.hardreset_ta = false,
 	};
 
-	PE50_INFO("++\n");
+	PE50_INFO("++ (hw_fail_cnt=%u)\n", data->hw_fail_cnt + 1);
+	data->hw_fail_cnt++;
 	return pe50_stop(info, &sinfo);
 }
 
@@ -3880,6 +3931,22 @@ static int pe50_algo_threadfn(void *param)
 		if (atomic_read(&data->stop_algo))
 			pe50_stop(info, &sinfo);
 		pe50_handle_notify_evt(info, pe50_notify_pre_hdlr);
+		if (data->state != PE50_ALGO_STOP &&
+		    data->is_dvchg_en[PE50_DVCHG_MASTER]) {
+			bool dv_en = true;
+			int dv_ret;
+
+			pe50_hal_kick_wdt(info->alg, DVCHG1);
+			if (data->is_dvchg_en[PE50_DVCHG_SLAVE])
+				pe50_hal_kick_wdt(info->alg, DVCHG2);
+			dv_ret = pe50_hal_is_dvchg_enabled(info->alg, DVCHG1,
+							   &dv_en);
+			if (dv_ret == 0 && !dv_en) {
+				PE50_ERR("master dvchg disabled unexpectedly, stop PE50\n");
+				data->hw_fail_cnt++;
+				pe50_stop(info, &sinfo);
+			}
+		}
 		if (data->state != PE50_ALGO_STOP) {
 			pe50_calculate_vbat_ircmp(info);
 			pe50_select_vbat_cv(info);
@@ -4024,6 +4091,10 @@ static int pe50_is_algo_ready(struct chg_alg_device *alg)
 		PE50_INFO("detach/hardreset happened\n");
 		data->notify &= ~PE50_RESET_NOTIFY;
 		data->ta_ready = false;
+		data->ta_auth_fail_cnt = 0;
+		data->init_fail_cnt = 0;
+		data->hw_fail_cnt = 0;
+		data->zero_cur_cnt = 0;
 		memset(auth_data, 0, sizeof(*auth_data));
 	}
 	mutex_unlock(&data->notify_lock);
@@ -4068,8 +4139,27 @@ static int pe50_is_algo_ready(struct chg_alg_device *alg)
 		goto out;
 	}
 
+	/*
+	 * An adapter that advertises PPS but keeps failing authentication
+	 * or init must not stay claimed by this algorithm: the fixed 9 V
+	 * fallback would never run and charging would be stuck at 5 V.
+	 */
+	if (data->ta_auth_fail_cnt >= PE50_TA_AUTH_RETRY_MAX ||
+	    data->init_fail_cnt >= PE50_INIT_FAIL_MAX ||
+	    data->hw_fail_cnt >= PE50_HW_FAIL_MAX) {
+		ret = ALG_TA_NOT_SUPPORT;
+		goto out;
+	}
 	if (!pe50_is_ta_rdy(info)) {
 		ret = pe50_hal_is_adapter_ready(alg);
+		if (ret == ALG_READY) {
+			/* keep the PD fallback off the adapter while retrying */
+			if (++data->ta_auth_fail_cnt >= PE50_TA_AUTH_RETRY_MAX) {
+				PE50_ERR("TA authentication failed %u times, give up\n",
+					 data->ta_auth_fail_cnt);
+				ret = ALG_TA_NOT_SUPPORT;
+			}
+		}
 		goto out;
 	}
 	ret = ALG_READY;
@@ -4140,6 +4230,10 @@ static int pe50_stop_algo(struct chg_alg_device *alg)
 		goto out;
 	data->ta_ready = false;
 	data->run_once = false;
+	data->ta_auth_fail_cnt = 0;
+	data->init_fail_cnt = 0;
+	data->hw_fail_cnt = 0;
+	data->zero_cur_cnt = 0;
 	ret = pe50_stop(info, &sinfo);
 out:
 	mutex_unlock(&data->lock);

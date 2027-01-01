@@ -149,6 +149,7 @@ struct hl7138_chip {
 	u8 type;
 	int chip_id;
 	bool force_adc_en;
+	bool chg_en;
 	u32 rfc_control_type;
 	bool stop_thread;
 	u8 sf_regs[5];
@@ -323,7 +324,7 @@ static u8 hl7138_vbusovp_toreg(u32 uV)
 		return 0;
 	if (uV >= 19000000)
 		return 15;
-	return (uV - 3000000) / 1000000;
+	return DIV_ROUND_UP(uV - 3000000, 1000000);
 }
 
 static u8 hl7138_ibusocp_toreg(u32 uA)
@@ -419,7 +420,17 @@ static void hl7138_set_notify(struct hl7138_chip *chip, enum hl7138_notify evt)
 
 static int hl7138_state_chg_sts_irq_handler(struct hl7138_chip *chip)
 {
-	dev_info(chip->dev, "%s\n", __func__);
+	u8 ctrl0 = 0;
+
+	dev_info(chip->dev, "%s sf=[%*ph]\n", __func__,
+		 (int)sizeof(chip->sf_regs), chip->sf_regs);
+	if (READ_ONCE(chip->chg_en) &&
+	    hl7138_i2c_read8(chip, HL7138_REG_CTRL0, &ctrl0) == 0 &&
+	    !(ctrl0 & HL7138_CHG_EN_MASK)) {
+		dev_err(chip->dev, "%s CHG_EN cleared unexpectedly (ctrl0=0x%02x)\n",
+			__func__, ctrl0);
+		hl7138_set_notify(chip, HL7138_NOTIFY_IBUSUCPF);
+	}
 	return 0;
 }
 
@@ -437,7 +448,8 @@ static int hl7138_ts_temp_sts_irq_handler(struct hl7138_chip *chip)
 
 static int hl7138_v_not_ok_sts_irq_handler(struct hl7138_chip *chip)
 {
-	dev_info(chip->dev, "%s\n", __func__);
+	dev_info(chip->dev, "%s sf=[%*ph]\n", __func__,
+		 (int)sizeof(chip->sf_regs), chip->sf_regs);
 	return 0;
 }
 
@@ -539,7 +551,10 @@ static int hl7138_cfly_short_sts_irq_handler(struct hl7138_chip *chip)
 
 static int hl7138_wdog_sts_irq_handler(struct hl7138_chip *chip)
 {
-	dev_info(chip->dev, "%s\n", __func__);
+	dev_err(chip->dev, "%s sf=[%*ph]\n", __func__,
+		(int)sizeof(chip->sf_regs), chip->sf_regs);
+	if (READ_ONCE(chip->chg_en))
+		hl7138_set_notify(chip, HL7138_NOTIFY_IBUSUCPF);
 	return 0;
 }
 
@@ -551,7 +566,10 @@ static int hl7138_dev_mode_sts_irq_handler(struct hl7138_chip *chip)
 
 static int hl7138_thsd_sts_irq_handler(struct hl7138_chip *chip)
 {
-	dev_info(chip->dev, "%s\n", __func__);
+	dev_err(chip->dev, "%s sf=[%*ph]\n", __func__,
+		(int)sizeof(chip->sf_regs), chip->sf_regs);
+	if (READ_ONCE(chip->chg_en))
+		hl7138_set_notify(chip, HL7138_NOTIFY_IBUSUCPF);
 	return 0;
 }
 
@@ -721,20 +739,25 @@ static int hl7138_plug_out(struct charger_device *chg_dev)
 		return 0;
 
 	dev_info(chip->dev, "%s\n", __func__);
+	mutex_lock(&chip->adc_lock);
+	WRITE_ONCE(chip->chg_en, false);
 	hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0xff);
 	hl7138_i2c_write8(chip, HL7138_REG_ADC_CTRL0, 0x00);
+	mutex_unlock(&chip->adc_lock);
 	return 0;
 }
 
 static int hl7138_enable_chg(struct charger_device *chg_dev, bool en)
 {
 	struct hl7138_chip *chip = charger_dev_get_drvdata(chg_dev);
-	u8 val = 0;
+	u8 val = 0, ctrl0 = 0;
 	int ret;
 
 	dev_info(chip->dev, "%s %d\n", __func__, en);
 	if (en) {
+		mutex_lock(&chip->adc_lock);
 		ret = hl7138_set_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
+		mutex_unlock(&chip->adc_lock);
 		if (ret < 0)
 			return ret;
 		/* Match stock hl7138.ko settle delay and status refresh before CHG_EN. */
@@ -742,11 +765,11 @@ static int hl7138_enable_chg(struct charger_device *chg_dev, bool en)
 		__hl7138_update_status(chip);
 		ret = hl7138_clr_bits(chip, HL7138_REG_CTRL2, HL7138_WDT_DIS_MASK);
 		if (ret < 0)
-			return ret;
+			goto fail_en;
 		if (chip->chip_id == HL7138_DEVID) {
 			ret = hl7138_i2c_read8(chip, HL7138_REG_CHG_STS, &val);
 			if (ret < 0)
-				return ret;
+				goto fail_en;
 			dev_info(chip->dev, "%s reg[0xa7]:%x\n", __func__, val);
 			if (val != 0x04) {
 				ret = hl7138_internal_voltage_protection(chip);
@@ -754,25 +777,44 @@ static int hl7138_enable_chg(struct charger_device *chg_dev, bool en)
 					dev_err(chip->dev,
 						"%s internal_voltage_protection fail(%d)\n",
 						__func__, ret);
-					return ret;
+					goto fail_en;
 				}
 			}
 		}
 		/* Match stock hl7138.ko (0x6aa0..0x6e84): blank CTRL1 UCP across CHG_EN. */
 		ret = hl7138_set_bits(chip, HL7138_REG_CTRL1, HL7138_UCP_BLANK_MASK);
 		if (ret < 0)
-			return ret;
+			goto fail_en;
 		ret = hl7138_set_bits(chip, HL7138_REG_CTRL0, HL7138_CHG_EN_MASK);
+		if (ret < 0) {
+			hl7138_clr_bits(chip, HL7138_REG_CTRL1, HL7138_UCP_BLANK_MASK);
+			goto fail_en;
+		}
+		usleep_range(5000, 8000);
 		hl7138_clr_bits(chip, HL7138_REG_CTRL1, HL7138_UCP_BLANK_MASK);
-		if (ret < 0)
-			return ret;
+		if (hl7138_i2c_read8(chip, HL7138_REG_CTRL0, &ctrl0) == 0 &&
+		    !(ctrl0 & HL7138_CHG_EN_MASK)) {
+			__hl7138_update_status(chip);
+			dev_err(chip->dev,
+				"%s CHG_EN did not latch (ctrl0=0x%02x sf=[%*ph])\n",
+				__func__, ctrl0, (int)sizeof(chip->sf_regs),
+				chip->sf_regs);
+			ret = -EIO;
+			goto fail_en;
+		}
+		mutex_lock(&chip->adc_lock);
+		WRITE_ONCE(chip->chg_en, true);
+		mutex_unlock(&chip->adc_lock);
 		/* Enable fault/status IRQs only while CP charging is active. */
 		hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0x00);
 	} else {
+		mutex_lock(&chip->adc_lock);
+		WRITE_ONCE(chip->chg_en, false);
 		hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0xff);
 		ret = hl7138_clr_bits(chip, HL7138_REG_CTRL0, HL7138_CHG_EN_MASK);
 		hl7138_clr_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
 		hl7138_set_bits(chip, HL7138_REG_CTRL2, HL7138_WDT_DIS_MASK);
+		mutex_unlock(&chip->adc_lock);
 	}
 
 	if (chip->chip_id == HL7138_DEVID) {
@@ -780,6 +822,29 @@ static int hl7138_enable_chg(struct charger_device *chg_dev, bool en)
 			dev_info(chip->dev, "%s reg[0xa7]:%x\n", __func__, val);
 	}
 	return ret;
+
+fail_en:
+	mutex_lock(&chip->adc_lock);
+	WRITE_ONCE(chip->chg_en, false);
+	hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0xff);
+	hl7138_clr_bits(chip, HL7138_REG_CTRL0, HL7138_CHG_EN_MASK);
+	hl7138_clr_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
+	hl7138_set_bits(chip, HL7138_REG_CTRL2, HL7138_WDT_DIS_MASK);
+	mutex_unlock(&chip->adc_lock);
+	return ret;
+}
+
+static int hl7138_kick_wdt(struct charger_device *chg_dev)
+{
+	struct hl7138_chip *chip = charger_dev_get_drvdata(chg_dev);
+	int ret;
+
+	if (!READ_ONCE(chip->chg_en))
+		return 0;
+	ret = hl7138_set_bits(chip, HL7138_REG_CTRL2, HL7138_WDT_DIS_MASK);
+	if (ret < 0)
+		return ret;
+	return hl7138_clr_bits(chip, HL7138_REG_CTRL2, HL7138_WDT_DIS_MASK);
 }
 
 static int hl7138_is_chg_enabled(struct charger_device *chg_dev, bool *en)
@@ -853,10 +918,12 @@ static int hl7138_is_vbuslowerr(struct charger_device *chg_dev, bool *err)
 	int ret;
 
 	mutex_lock(&chip->adc_lock);
-	hl7138_set_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
-	usleep_range(12000, 15000);
+	if (!chip->force_adc_en && !chip->chg_en) {
+		hl7138_set_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
+		usleep_range(12000, 15000);
+	}
 	ret = hl7138_i2c_read8(chip, HL7138_REG_STATUS_A, &val);
-	if (!chip->force_adc_en)
+	if (!chip->force_adc_en && !chip->chg_en)
 		hl7138_clr_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
 	mutex_unlock(&chip->adc_lock);
 
@@ -907,7 +974,7 @@ static int hl7138_get_adc(struct charger_device *chg_dev, enum adc_channel chan,
 		return -ENOTSUPP;
 
 	mutex_lock(&chip->adc_lock);
-	if (!chip->force_adc_en) {
+	if (!chip->force_adc_en && !chip->chg_en) {
 		ret = hl7138_set_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
 		if (ret < 0)
 			goto out;
@@ -957,7 +1024,7 @@ static int hl7138_get_adc(struct charger_device *chg_dev, enum adc_channel chan,
 		 hl7138_adc_name[idx], val);
 
 out:
-	if (!chip->force_adc_en)
+	if (!chip->force_adc_en && !chip->chg_en)
 		hl7138_clr_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
 	mutex_unlock(&chip->adc_lock);
 	return ret;
@@ -1098,6 +1165,7 @@ static const struct charger_ops hl7138_chg_ops = {
 	.plug_out = hl7138_plug_out,
 	.enable = hl7138_enable_chg,
 	.is_enabled = hl7138_is_chg_enabled,
+	.kick_wdt = hl7138_kick_wdt,
 	.set_ibusocp = hl7138_set_ibusocp,
 	.set_vbusovp = hl7138_set_vbusovp,
 	.set_ibatocp = hl7138_set_ibatocp,
@@ -1383,9 +1451,12 @@ static void hl7138_i2c_shutdown(struct i2c_client *client)
 		return;
 	if (chip->irq > 0)
 		disable_irq(chip->irq);
+	mutex_lock(&chip->adc_lock);
+	WRITE_ONCE(chip->chg_en, false);
 	hl7138_i2c_write8(chip, HL7138_REG_INT_MSK, 0xff);
 	hl7138_clr_bits(chip, HL7138_REG_CTRL0, HL7138_CHG_EN_MASK);
 	hl7138_clr_bits(chip, HL7138_REG_ADC_CTRL0, HL7138_ADC_EN_MASK);
+	mutex_unlock(&chip->adc_lock);
 	if (chip->chip_id == HL7139_DEVID && chip->chg_dev)
 		hl7138_rfc_reset(chip->chg_dev);
 }

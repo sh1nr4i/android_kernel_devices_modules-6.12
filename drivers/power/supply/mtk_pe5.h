@@ -136,6 +136,10 @@ struct pe50_algo_data {
 	/* Algorithm */
 	bool inited;
 	bool ta_ready;
+	u32 ta_auth_fail_cnt;
+	u32 init_fail_cnt;
+	u32 hw_fail_cnt;
+	u32 zero_cur_cnt;
 	bool run_once;
 	bool is_swchg_en;
 	bool is_dvchg_en[PE50_DVCHG_MAX];
@@ -348,4 +352,7 @@ extern int pe50_hal_get_adc_accuracy(struct chg_alg_device *alg,
 				     enum chg_idx chgidx,
 				     enum pe50_adc_channel chan, int *val);
 extern int pe50_hal_init_chip(struct chg_alg_device *alg, enum chg_idx chgidx);
+extern int pe50_hal_kick_wdt(struct chg_alg_device *alg, enum chg_idx chgidx);
+extern int pe50_hal_is_dvchg_enabled(struct chg_alg_device *alg,
+				     enum chg_idx chgidx, bool *en);
 #endif /* __MTK_PE5_H */

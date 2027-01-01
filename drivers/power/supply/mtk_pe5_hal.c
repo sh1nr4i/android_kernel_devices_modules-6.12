@@ -722,15 +722,18 @@ int pe50_hal_is_adapter_ready(struct chg_alg_device *alg)
 		pr_notice("%s Couldn't get chg_psy\n", __func__);
 	else {
 		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
-		if (info->select_adapter) {
+		if (info && info->select_adapter) {
 			pr_notice("%s ta_cap:%d\n", __func__, info->ta_capability);
 			hal->adapter = info->select_adapter;
 			if (info->ta_capability == APDO_TA ||
-				info->ta_capability == ONLY_APDO_TA)
+				info->ta_capability == ONLY_APDO_TA) {
+				power_supply_put(chg_psy);
 				return ALG_READY;
-			else
-				return ALG_TA_NOT_SUPPORT;
+			}
+			power_supply_put(chg_psy);
+			return ALG_TA_NOT_SUPPORT;
 		}
+		power_supply_put(chg_psy);
 	}
 	return ALG_TA_CHECKING;
 }
@@ -858,4 +861,31 @@ int pe50_hal_init_chip(struct chg_alg_device *alg, enum chg_idx chgidx)
 	if (chgtyp < 0)
 		return chgtyp;
 	return charger_dev_init_chip(hal->chgdevs[chgtyp]);
+}
+
+int pe50_hal_kick_wdt(struct chg_alg_device *alg, enum chg_idx chgidx)
+{
+	int chgtyp = to_chgtyp(chgidx);
+	struct pe50_hal *hal = chg_alg_dev_get_drv_hal_data(alg);
+	int ret;
+
+	if (chgtyp < 0)
+		return chgtyp;
+	if (!hal->chgdevs[chgtyp])
+		return -ENODEV;
+	ret = charger_dev_kick_wdt(hal->chgdevs[chgtyp]);
+	return ret == -EOPNOTSUPP ? 0 : ret;
+}
+
+int pe50_hal_is_dvchg_enabled(struct chg_alg_device *alg, enum chg_idx chgidx,
+			      bool *en)
+{
+	int chgtyp = to_chgtyp(chgidx);
+	struct pe50_hal *hal = chg_alg_dev_get_drv_hal_data(alg);
+
+	if (chgtyp < 0)
+		return chgtyp;
+	if (!hal->chgdevs[chgtyp])
+		return -ENODEV;
+	return charger_dev_is_enabled(hal->chgdevs[chgtyp], en);
 }
