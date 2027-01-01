@@ -356,16 +356,41 @@ static int mtk_usb_extcon_set_vbus(struct mtk_extcon_info *extcon,
 	int ret;
 
 	if (IS_ERR_OR_NULL(extcon->vbus)) {
-		extcon->vbus = devm_regulator_get(dev, "vbus");
-		if (IS_ERR_OR_NULL(extcon->vbus)) {
-			/* try to get by name */
-			extcon->vbus = devm_regulator_get(dev, "usb-otg-vbus");
-			if (IS_ERR_OR_NULL(extcon->vbus)) {
-				dev_err(dev, "failed to get vbus\n");
-				ret = PTR_ERR(extcon->vbus);
-				extcon->vbus = NULL;
+		extcon->vbus = devm_regulator_get_optional(dev, "vbus");
+		if (IS_ERR(extcon->vbus)) {
+			/* No vbus-supply in DT; use primary_chg OTG boost fallback */
+			extcon->vbus = NULL;
+			if (extcon->vbus_on == is_on)
 				return 0;
+			if (!extcon->primary_chg)
+				extcon->primary_chg = get_charger_by_name("primary_chg");
+			if (!extcon->primary_chg) {
+				dev_err(dev, "no vbus-supply and primary_chg not ready\n");
+				return -ENODEV;
 			}
+			dev_info(dev, "vbus turn %s via primary_chg OTG boost\n",
+				 is_on ? "on" : "off");
+			if (is_on) {
+				mmi_mux_typec_otg_chan(MMI_MUX_CHANNEL_TYPEC_OTG, true);
+				charger_dev_enable_hz(extcon->primary_chg, false);
+				charger_dev_set_boost_current_limit(extcon->primary_chg, 1200000);
+				charger_dev_kick_wdt(extcon->primary_chg);
+				ret = charger_dev_enable_otg(extcon->primary_chg, true);
+				if (ret) {
+					dev_err(dev, "primary_chg enable_otg failed: %d\n", ret);
+					mmi_mux_typec_otg_chan(MMI_MUX_CHANNEL_TYPEC_OTG, false);
+					return ret;
+				}
+				extcon->vbus_on = true;
+			} else {
+				ret = charger_dev_enable_otg(extcon->primary_chg, false);
+				if (ret)
+					dev_err(dev, "primary_chg disable_otg failed: %d\n", ret);
+				extcon->vbus_on = false;
+				mmi_mux_typec_otg_chan(MMI_MUX_CHANNEL_TYPEC_OTG, false);
+				extcon->vbus_cur_inlimit = 0;
+			}
+			return 0;
 		}
 		vbus = extcon->vbus;
 	}
@@ -406,7 +431,6 @@ static int mtk_usb_extcon_set_vbus(struct mtk_extcon_info *extcon,
 		regulator_disable(vbus);
 		extcon->vbus_on = regulator_is_enabled(extcon->vbus);
 		dev_info(dev, "vbus regulator release, extcon->vbus_on=%d\n", extcon->vbus_on);
-		extcon->vbus = NULL;
 		mmi_mux_typec_otg_chan(MMI_MUX_CHANNEL_TYPEC_OTG, false);
 		/* Restore to default state */
 		extcon->vbus_cur_inlimit = 0;
@@ -513,20 +537,17 @@ static int mtk_usb_extcon_vbus_init(struct mtk_extcon_info *extcon)
 	struct device *dev = extcon->dev;
 
 	if (!of_property_read_bool(dev->of_node, "vbus-supply")) {
-		ret = -EINVAL;
-		goto fail;
+		dev_info(dev, "no vbus-supply in DT, will use primary_chg OTG boost fallback\n");
+		extcon->vbus = NULL;
+		return 0;
 	}
 
-	extcon->vbus = devm_regulator_get(dev, "vbus");
+	extcon->vbus = devm_regulator_get_optional(dev, "vbus");
 	if (IS_ERR(extcon->vbus)) {
-		/* try to get by name */
-		extcon->vbus = devm_regulator_get(dev, "usb-otg-vbus");
-		if (IS_ERR(extcon->vbus)) {
-			dev_err(dev, "failed to get vbus\n");
-			ret = PTR_ERR(extcon->vbus);
-			extcon->vbus = NULL;
-			goto fail;
-		}
+		dev_err(dev, "failed to get vbus: %ld\n", PTR_ERR(extcon->vbus));
+		ret = PTR_ERR(extcon->vbus);
+		extcon->vbus = NULL;
+		goto fail;
 	}
 
 	/* sync vbus state */
@@ -578,7 +599,7 @@ static int mtk_extcon_tcpc_notifier(struct notifier_block *nb,
 		dev_info(dev, "old_state=%d, new_state=%d\n",
 				noti->typec_state.old_state,
 				noti->typec_state.new_state);
-		if (noti->typec_state.old_state == TYPEC_UNATTACHED &&
+		if (noti->typec_state.old_state != TYPEC_ATTACHED_SRC &&
 			noti->typec_state.new_state == TYPEC_ATTACHED_SRC) {
 			dev_info(dev, "Type-C SRC plug in\n");
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_HOST);
@@ -661,6 +682,7 @@ static int mtk_usb_extcon_tcpc_init(struct mtk_extcon_info *extcon)
 
 		if (init_state == TYPEC_ATTACHED_SRC) {
 			dev_info(extcon->dev, "initial Type-C SRC attached\n");
+			mtk_usb_extcon_set_vbus(extcon, true);
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_HOST);
 		} else if (init_state == TYPEC_ATTACHED_SNK ||
 			   init_state == TYPEC_ATTACHED_NORP_SRC ||
@@ -989,7 +1011,7 @@ static void mtk_usb_extcon_shutdown(struct platform_device *pdev)
 		cancel_delayed_work_sync(&extcon->wq_psy);
 	if (extcon->extcon_wq)
 		flush_workqueue(extcon->extcon_wq);
-	if (extcon->vbus)
+	if (extcon->vbus || extcon->vbus_on)
 		mtk_usb_extcon_set_vbus(extcon, false);
 }
 

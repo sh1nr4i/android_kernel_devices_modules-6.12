@@ -2082,6 +2082,11 @@ int mt6358_accdet_init(struct snd_soc_component *component,
 {
 	int ret;
 
+	if (!accdet) {
+		pr_warn("%s: accdet not probed yet\n", __func__);
+		return -ENODEV;
+	}
+
 	/* Enable Headset and 4 Buttons Jack detection */
 	ret = snd_soc_card_jack_new(card,
 				    "Headset Jack",
