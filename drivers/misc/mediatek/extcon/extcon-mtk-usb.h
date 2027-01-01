@@ -10,6 +10,7 @@ struct mtk_extcon_info {
 	unsigned int c_role; /* current data role */
 	struct workqueue_struct *extcon_wq;
 	struct regulator *vbus;
+	struct charger_device *primary_chg;
 	unsigned int vbus_vol;
 	unsigned int vbus_cur;
 	bool vbus_on;

@@ -113,6 +113,8 @@ musb_hdrc-y := drivers/misc/mediatek/usb/usb20/musb_core.o \
                drivers/misc/mediatek/usb/usb20/musb_debugfs.o \
                drivers/misc/mediatek/usb/usb20/mtk_qmu.o \
                drivers/misc/mediatek/usb/usb20/musb_qmu.o
+CFLAGS_drivers/misc/mediatek/usb/usb20/musb_core.o += -DCONFIG_MTK_USB_TYPEC=1
+CFLAGS_drivers/misc/mediatek/usb/usb20/usb20_host.o += -DCONFIG_MTK_USB_TYPEC=1
 
 obj-m += musb_main.o
 musb_main-y := drivers/misc/mediatek/usb/usb20/musb_main/musb.o
@@ -887,10 +889,11 @@ mt6358-accdet-y := sound/soc/codecs/mt6358-accdet.o
 
 obj-m += snd-soc-mt6366.o
 snd-soc-mt6366-y := sound/soc/codecs/mt6358.o
+CFLAGS_sound/soc/codecs/mt6358.o += -DCONFIG_SND_SOC_MT6358_ACCDET=1
 
 obj-m += mt6789-mt6366.o
 mt6789-mt6366-y := sound/soc/mediatek/mt6789/mt6789-mt6366.o
-CFLAGS_sound/soc/mediatek/mt6789/mt6789-mt6366.o += -DCONFIG_DEVICE_MODULES_SND_SOC_MTK_BTCVSD=1
+CFLAGS_sound/soc/mediatek/mt6789/mt6789-mt6366.o += -DCONFIG_DEVICE_MODULES_SND_SOC_MTK_BTCVSD=1 -DCONFIG_SND_SOC_MT6358_ACCDET=1
 
 # 14. Batch 6: Flashlight / Sensors / Modem / TrustedMem / SecHeap / BTIF
 ccflags-y += -I$(DM)/drivers/misc/mediatek/flashlight \

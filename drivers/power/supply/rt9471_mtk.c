@@ -179,6 +179,7 @@ struct rt9471_chip {
 	int bc12_retry_cnt;
 	bool bc12_en;
 	bool online;
+	bool otg_en;
 };
 
 static const struct reg_field rt9471_reg_fields[F_MAX_FIELDS] = {
@@ -527,9 +528,35 @@ static int rt9471_enable_hz(struct charger_device *chg_dev, bool en)
 static int rt9471_enable_otg(struct charger_device *chg_dev, bool en)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
+	int ret;
 
-	return regmap_update_bits(chip->regmap, RT9471_REG_FUNC,
-				  RT9471_OTGEN_MASK, en ? RT9471_OTGEN_MASK : 0);
+	mutex_lock(&chip->lock);
+	if (en) {
+		cancel_delayed_work(&chip->bc12_work);
+		cancel_delayed_work(&chip->sdp_retry_work);
+		regmap_field_write(chip->rm_fields[F_BC12_EN], 0);
+		regmap_field_write(chip->rm_fields[F_HZ], 0);
+		chip->bc12_en = false;
+		chip->bc12_retry_cnt = 0;
+		chip->online = false;
+		chip->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		chip->psy_type = POWER_SUPPLY_TYPE_USB;
+		chip->psy_desc.type = chip->psy_type;
+		chip->otg_en = true;
+		/* Ensure 5.00V boost target (sel=1: 4.85V + 0.15V) */
+		regmap_update_bits(chip->regmap, RT9471_REG_OTGCFG,
+				   RT9471_OTGCV_MASK, 1 << 6);
+		ret = regmap_update_bits(chip->regmap, RT9471_REG_FUNC,
+					 RT9471_OTGEN_MASK, RT9471_OTGEN_MASK);
+		if (ret)
+			chip->otg_en = false;
+	} else {
+		ret = regmap_update_bits(chip->regmap, RT9471_REG_FUNC,
+					 RT9471_OTGEN_MASK, 0);
+		chip->otg_en = false;
+	}
+	mutex_unlock(&chip->lock);
+	return ret;
 }
 
 static int rt9471_is_otg_enabled(struct charger_device *chg_dev, bool *en)
@@ -587,12 +614,19 @@ static int rt9471_trigger_bc12_i2c(struct rt9471_chip *chip)
 
 static bool rt9471_vbus_online(struct rt9471_chip *chip)
 {
-	unsigned int vbus_gd = 0, hz = 0;
+	unsigned int vbus_gd = 0, hz = 0, func = 0;
 
+	/* Never treat our own 5V OTG boost as an external charger plug-in. */
+	if (chip->otg_en)
+		return false;
 	if (regmap_field_read(chip->rm_fields[F_ST_VBUS_GD], &vbus_gd) != 0)
 		return chip->online;
-	if (vbus_gd)
+	if (vbus_gd) {
+		if (regmap_read(chip->regmap, RT9471_REG_FUNC, &func) == 0 &&
+		    (func & RT9471_OTGEN_MASK))
+			return false;
 		return true;
+	}
 	/*
 	 * On RT9471 silicon, setting F_HZ=1 during PE5/RFC handoff clears
 	 * F_ST_VBUS_GD even while VBUS stays at 5-11 V. Keep reporting online
