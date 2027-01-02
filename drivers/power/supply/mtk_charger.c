@@ -3684,8 +3684,12 @@ static int mtk_charger_plug_out(struct mtk_charger *info)
 	memset(&info->mmi.apdo_cap, 0, sizeof(struct adapter_auth_data));
 	info->mmi.pd_cap_max_watt = 0;
 	info->mmi.charger_watt = 0;
+	info->mmi.batt_statues = POWER_SUPPLY_STATUS_DISCHARGING;
+	info->mmi.charge_rate = 0; /* POWER_SUPPLY_CHARGE_RATE_NONE */
 	mtk_chg_apply_watt_limit(info, info->charge_watt_limit, false);
 	power_supply_changed(info->psy1);
+	if (!IS_ERR_OR_NULL(info->bat_psy))
+		power_supply_changed(info->bat_psy);
 	return 0;
 }
 
