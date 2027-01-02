@@ -310,22 +310,26 @@ static int rt9471_plug_in(struct charger_device *chg_dev)
 }
 
 static bool rt9471_vbus_online(struct rt9471_chip *chip);
+static int rt9471_read_pmic_vbus_mv(void);
 static void rt9471_reset_port_state_locked(struct rt9471_chip *chip);
 
 static int rt9471_plug_out(struct charger_device *chg_dev)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
+	int vbus_mv;
 	bool changed = false;
 
 	regmap_field_write(chip->rm_fields[F_HZ], 0);
 	/*
 	 * While F_HZ was 1 during PE5.0/RFC, rt9471_vbus_online() kept
 	 * reporting online=true so detach IRQs and ONLINE=0 were ignored.
-	 * Now that F_HZ=0, re-check VBUS_GD and reset stale port state on
-	 * real unplug so the next replug always starts BC1.2 cleanly.
+	 * Now that F_HZ=0, re-check VBUS_GD and real pmic_vbus ADC and reset
+	 * stale port state on real unplug so the next replug always starts
+	 * BC1.2 cleanly and online never deadlocks at 1 when unplugged.
 	 */
+	vbus_mv = rt9471_read_pmic_vbus_mv();
 	mutex_lock(&chip->lock);
-	if (!rt9471_vbus_online(chip)) {
+	if (!rt9471_vbus_online(chip) || (vbus_mv >= 0 && vbus_mv < 2500)) {
 		cancel_delayed_work(&chip->bc12_work);
 		cancel_delayed_work(&chip->sdp_retry_work);
 		if (chip->online || chip->bc12_en ||
@@ -371,6 +375,27 @@ static void rt9471_rearm_sdp_retry_if_needed(struct rt9471_chip *chip)
 	mutex_unlock(&chip->lock);
 }
 
+static void rt9471_on_hz_cleared(struct rt9471_chip *chip)
+{
+	bool changed = false;
+
+	mutex_lock(&chip->lock);
+	if (!rt9471_vbus_online(chip)) {
+		cancel_delayed_work(&chip->bc12_work);
+		cancel_delayed_work(&chip->sdp_retry_work);
+		if (chip->online || chip->bc12_en ||
+		    chip->psy_usb_type != POWER_SUPPLY_USB_TYPE_UNKNOWN)
+			changed = true;
+		rt9471_reset_port_state_locked(chip);
+		mutex_unlock(&chip->lock);
+		if (changed && chip->psy)
+			power_supply_changed(chip->psy);
+		return;
+	}
+	mutex_unlock(&chip->lock);
+	rt9471_rearm_sdp_retry_if_needed(chip);
+}
+
 static int rt9471_enable_chip(struct charger_device *chg_dev, bool en)
 {
 	struct rt9471_chip *chip = charger_dev_get_drvdata(chg_dev);
@@ -378,7 +403,7 @@ static int rt9471_enable_chip(struct charger_device *chg_dev, bool en)
 
 	ret = regmap_field_write(chip->rm_fields[F_HZ], en ? 0 : 1);
 	if (!ret && en)
-		rt9471_rearm_sdp_retry_if_needed(chip);
+		rt9471_on_hz_cleared(chip);
 	return ret;
 }
 
@@ -502,7 +527,7 @@ static int rt9471_enable_powerpath(struct charger_device *chg_dev, bool en)
 
 	ret = regmap_field_write(chip->rm_fields[F_HZ], en ? 0 : 1);
 	if (!ret && en)
-		rt9471_rearm_sdp_retry_if_needed(chip);
+		rt9471_on_hz_cleared(chip);
 	return ret;
 }
 
@@ -546,7 +571,7 @@ static int rt9471_enable_hz(struct charger_device *chg_dev, bool en)
 
 	ret = regmap_field_write(chip->rm_fields[F_HZ], en ? 1 : 0);
 	if (!ret && !en)
-		rt9471_rearm_sdp_retry_if_needed(chip);
+		rt9471_on_hz_cleared(chip);
 	return ret;
 }
 
@@ -637,6 +662,20 @@ static int rt9471_trigger_bc12_i2c(struct rt9471_chip *chip)
 	return ret < 0 ? ret : -EIO;
 }
 
+static int rt9471_read_pmic_vbus_mv(void)
+{
+	struct power_supply *ctd_psy;
+	union power_supply_propval val = { 0 };
+	int ret;
+
+	ctd_psy = power_supply_get_by_name("mtk_charger_type");
+	if (!ctd_psy)
+		return -ENODEV;
+	ret = power_supply_get_property(ctd_psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &val);
+	power_supply_put(ctd_psy);
+	return ret < 0 ? ret : val.intval;
+}
+
 static bool rt9471_vbus_online(struct rt9471_chip *chip)
 {
 	unsigned int vbus_gd = 0, hz = 0, func = 0;
@@ -655,13 +694,18 @@ static bool rt9471_vbus_online(struct rt9471_chip *chip)
 	/*
 	 * On RT9471 silicon, setting F_HZ=1 during PE5/RFC handoff clears
 	 * F_ST_VBUS_GD even while VBUS stays at 5-11 V. Keep reporting online
-	 * while chip->online && F_HZ=1 (matching stock rt9471.ko) so IRQs,
-	 * stale ONLINE=0, and RFC polling never wipe psy_type to USB/SDP.
-	 * Real unplug calls rt9471_plug_out(), which clears F_HZ=0.
+	 * while chip->online && F_HZ=1 ONLY if pmic_vbus ADC confirms VBUS is
+	 * still present (>= 2500 mV) or unreadable, so real unplug (e.g. 9 mV)
+	 * can never deadlock online=1 after mtk_charger_plug_out() re-sets F_HZ=1.
 	 */
 	if (chip->online &&
-	    regmap_field_read(chip->rm_fields[F_HZ], &hz) == 0 && hz)
+	    regmap_field_read(chip->rm_fields[F_HZ], &hz) == 0 && hz) {
+		int vbus_mv = rt9471_read_pmic_vbus_mv();
+
+		if (vbus_mv >= 0 && vbus_mv < 2500)
+			return false;
 		return true;
+	}
 	return false;
 }
 
